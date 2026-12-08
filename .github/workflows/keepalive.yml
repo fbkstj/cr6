@@ -1,0 +1,38 @@
+# Supabase 免費方案閒置 7 天會被暫停：每週一、四呼叫一次公開 API（publicResults 會讀資料庫），
+# 讓專案保持啟用。只呼叫公開功能，不需要任何金鑰。
+# 失敗時（例如專案已被暫停）這次執行會標紅，GitHub 會寄信通知 repo 擁有者。
+name: Supabase 定時喚醒
+
+on:
+  schedule:
+    - cron: '17 1 * * 1,4'   # UTC 01:17＝台灣 09:17，每週一、四
+  workflow_dispatch:          # Actions 頁面可手動執行
+
+permissions:
+  actions: write   # 只用來保持這個排程不被 GitHub 停用
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 呼叫 API（讀取資料庫）
+        run: |
+          url='https://ciovykuhvpelghrjlutp.supabase.co/functions/v1/api'
+          for i in 1 2 3; do
+            body=$(curl -sS -m 60 -H 'Content-Type: text/plain' \
+              -d '{"fn":"publicResults","args":[]}' "$url" || true)
+            echo "第 $i 次：$body" | head -c 300; echo
+            case "$body" in *'"ok":true'*) echo '資料庫正常'; exit 0;; esac
+            sleep 30
+          done
+          echo '::error::呼叫失敗：Supabase 專案可能已被暫停，請到 Supabase 後台按 Restore project'
+          exit 1
+
+      # 公開 repo 連續 60 天沒有提交，GitHub 會自動停用排程；每次執行時重新啟用，避免排程失效。
+      - name: 保持排程啟用
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable" || true
