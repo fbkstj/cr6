@@ -6,7 +6,7 @@
 <title>專題競賽評分</title>
 <link rel="stylesheet" href="assets/style.css?v=20261213d">
 <script src="config.js"></script>
-<link rel="stylesheet" href="assets/login.css?v=2">
+<link rel="stylesheet" href="assets/login.css?v=3">
 </head>
 <body>
 <div class="center">
@@ -41,22 +41,7 @@
         </g>
         <use href="#shield" fill="none" stroke="#36293c" stroke-width="4"/>
       </svg>
-      <button type="button" class="motion" hidden></button>
       </div>
-      <script>
-        const emblem = document.querySelector('.emblem');
-        const motion = emblem.querySelector('.motion');
-        const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-        function setMotion(on) {
-          emblem.classList.toggle('playing', on);
-          motion.title = on ? '暫停校徽動畫' : '播放校徽動畫';
-          motion.setAttribute('aria-label', motion.title);
-        }
-        setMotion(!reduced.matches);
-        motion.hidden = false;
-        motion.onclick = () => setMotion(!emblem.classList.contains('playing'));
-        reduced.addEventListener('change', () => setMotion(!reduced.matches));
-      </script>
       <h2><span>115學年楊梅高中全國專題創意競賽校內初賽</span><img src="assets/meigao/school.png" alt=""><img src="assets/meigao/contest.png" alt=""></h2>
     </header>
     <div class="card stack">

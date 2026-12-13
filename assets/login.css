@@ -4,13 +4,9 @@ body {background:radial-gradient(ellipse at top,#e1f1ea,transparent 65%),#faf8f2
 .login .card {width:min(100%,392px);margin:auto;padding:20px 26px;border-radius:18px;border-color:#d6e5df;box-shadow:0 12px 38px #13463c10}
 .emblem {position:relative;width:fit-content;margin:0 auto 12px}
 .emblem svg {display:block;width:clamp(88px,15vh,118px);filter:drop-shadow(0 4px 5px #52286320)}
-.motion {position:absolute;left:100%;bottom:0;width:30px;height:30px;border:1px solid #13726455;border-radius:50%;background:#ffffffad;color:#155c54;cursor:pointer;padding:0}
-.motion:hover,.motion:focus-visible {background:white;outline:2px solid #137264}
-.motion::after {content:"";display:block;margin:auto;transform:translateX(1px);width:0;border:6px solid transparent;border-left:10px solid currentColor;border-right:0}
-.playing .motion::after {transform:none;width:4px;height:11px;border:0;border-inline:3px solid currentColor}
-.playing svg {animation:floatBadge 2.6s ease-in-out infinite}
-.playing .plum {transform-origin:90px 91px;animation:blossom 2.6s ease-in-out infinite}
-.playing .gleam {animation:sheen 2.6s linear infinite}
+.emblem svg {animation:floatBadge 2.6s ease-in-out infinite}
+.emblem .plum {transform-origin:90px 91px;animation:blossom 2.6s ease-in-out infinite}
+.emblem .gleam {animation:sheen 2.6s linear infinite}
 @keyframes floatBadge {50%{transform:translateY(-8px);filter:drop-shadow(0 9px 7px #78389a50)}}
 @keyframes blossom {0%{transform:scale(.89)} 50%{transform:scale(1.14) rotate(36deg)} 100%{transform:scale(.89) rotate(72deg)}}
 @keyframes sheen {0%{transform:translateX(0)} 78%,100%{transform:translateX(285px)}}
