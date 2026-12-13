@@ -56,7 +56,7 @@ function sendFile(req, res, file) {
 function resolveStatic(urlPath) {
   const rel = decodeURIComponent(urlPath).replace(/^\/+/, '') || 'index.html';
   // 網站檔案現在在專案最上層，只開放網頁、assets/、videos/（不可讀到 private/、影片原檔/、.git 等）
-  if (!/^(assets\/|videos\/|(index|admin|judge|results)\.html$)/.test(rel) || rel.includes('..')) return null;
+  if (!/^(assets\/|videos\/|(index|admin|judge|results|memo)\.html$)/.test(rel) || rel.includes('..')) return null;
   const candidates = rel.startsWith('videos/') ? (SIM ? [path.join(DOCS, rel)] : [path.join(DEMO, rel.slice(7)), path.join(DOCS, rel)]) : [path.join(DOCS, rel)];
   for (const f of candidates) {
     const full = path.resolve(f);
