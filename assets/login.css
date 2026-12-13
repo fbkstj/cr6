@@ -1,0 +1,26 @@
+body {background:radial-gradient(ellipse at top,#e1f1ea,transparent 65%),#faf8f2}
+.center {grid-template-columns:minmax(0,1fr);padding:24px 12px}
+.login {width:100%;text-align:center}
+.login .card {width:min(100%,392px);margin:auto;padding:20px 26px;border-radius:18px;border-color:#d6e5df;box-shadow:0 12px 38px #13463c10}
+.brand svg {width:clamp(76px,14vh,120px);display:block;margin:0 auto 8px}
+.spark {transform-origin:72px 51px;animation:glow 3.6s ease-in-out infinite}
+@keyframes glow {50% {transform:scale(.77) rotate(90deg);filter:drop-shadow(0 0 5px #eda62b)}}
+@media(prefers-reduced-motion:reduce){.spark{animation:none}}
+.brand h2 {display:flex;width:min(100%,930px);margin:0 auto 22px;align-items:center;justify-content:center}
+.brand img {width:48.6%}
+.brand img:last-child {width:50.9%}
+.login span:has(+img) {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.login img {filter:brightness(0) saturate(100%) invert(19%) sepia(23%) saturate(1064%) hue-rotate(133deg) brightness(90%);display:block}
+.ink {margin:auto;max-width:100%;height:auto}
+.login h1 {margin-bottom:7px}
+.system {width:232px}
+.role {width:174px;opacity:.8}
+.login .field {text-align:left}
+.field .ink {margin:0;height:22px}
+.login .enter {height:26px;filter:brightness(0) invert(1)}
+.login .btn {margin-top:16px;border-radius:9px}
+.login a {display:inline-block;padding:4px;border-bottom:1px solid #91b8ad}
+.results {width:205px}
+.login input,.login .notice {font-family:DFKai-SB,BiauKai,KaiTi,serif;font-size:18px}
+@media(max-width:480px){.center{padding-inline:6px}.login .card{width:94%;padding:20px}}
+@media(forced-colors:active){.login img{display:none}.login span:has(+img){position:static;clip-path:none;white-space:normal;width:auto;height:auto}}
