@@ -2,13 +2,18 @@ body {background:radial-gradient(ellipse at top,#e1f1ea,transparent 65%),#faf8f2
 .center {grid-template-columns:minmax(0,1fr);padding:24px 12px}
 .login {width:100%;text-align:center}
 .login .card {width:min(100%,392px);margin:auto;padding:20px 26px;border-radius:18px;border-color:#d6e5df;box-shadow:0 12px 38px #13463c10}
-.brand svg {width:clamp(88px,15vh,118px);display:block;margin:0 auto 12px;filter:drop-shadow(0 4px 5px #52286320)}
-@media(prefers-reduced-motion:no-preference){
-  .plum {transform-origin:90px 91px;animation:blossom 5s ease-in-out infinite}
-  .gleam {animation:sheen 5s ease-in-out infinite}
-}
-@keyframes blossom {0%,40%,100%{transform:scale(1)} 20%{transform:scale(1.08)}}
-@keyframes sheen {0%,6%{transform:translateX(0)} 36%,100%{transform:translateX(300px)}}
+.emblem {position:relative;width:fit-content;margin:0 auto 12px}
+.emblem svg {display:block;width:clamp(88px,15vh,118px);filter:drop-shadow(0 4px 5px #52286320)}
+.motion {position:absolute;left:100%;bottom:0;width:30px;height:30px;border:1px solid #13726455;border-radius:50%;background:#ffffffad;color:#155c54;cursor:pointer;padding:0}
+.motion:hover,.motion:focus-visible {background:white;outline:2px solid #137264}
+.motion::after {content:"";display:block;margin:auto;transform:translateX(1px);width:0;border:6px solid transparent;border-left:10px solid currentColor;border-right:0}
+.playing .motion::after {transform:none;width:4px;height:11px;border:0;border-inline:3px solid currentColor}
+.playing svg {animation:floatBadge 2.6s ease-in-out infinite}
+.playing .plum {transform-origin:90px 91px;animation:blossom 2.6s ease-in-out infinite}
+.playing .gleam {animation:sheen 2.6s linear infinite}
+@keyframes floatBadge {50%{transform:translateY(-8px);filter:drop-shadow(0 9px 7px #78389a50)}}
+@keyframes blossom {0%{transform:scale(.89)} 50%{transform:scale(1.14) rotate(36deg)} 100%{transform:scale(.89) rotate(72deg)}}
+@keyframes sheen {0%{transform:translateX(0)} 78%,100%{transform:translateX(285px)}}
 .brand h2 {display:flex;width:min(100%,930px);margin:0 auto 22px;align-items:center;justify-content:center}
 .brand img {width:48.6%}
 .brand img:last-child {width:50.9%}
