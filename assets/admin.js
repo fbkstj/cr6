@@ -1,7 +1,7 @@
 // 主辦方後台（P3：競賽階段、作品與影片、評審與帳號、評分表、競賽設定、操作紀錄）
 import { call, requireRole, logout, esc, fmtTime, fmtDur, fmtSec, fmtSize, toLocalInput, fromLocalInput,
   toast, dialog, dialogValues, confirmBox, busy, devBanner } from './app.js';
-import { fromRanking, mountSheetPanel } from './sheet.js?v=20261213d';
+import { fromRanking, mountSheetPanel } from './sheet.js?v=20261213r';
 import { splitAiJson } from './aifile.js';
 
 const $ = s => document.querySelector(s);
@@ -432,7 +432,8 @@ function viewSettle() {
 function drawSettle(r) {
   main.innerHTML = settleHtml(r);
   const box = main.querySelector('#sheet-panel');
-  if (box) mountSheetPanel(box, fromRanking(S.board ? S.board.competition.name : '', r), { onError: e => toast(e.message, 'bad') });
+  const labels = Array.from({ length: r.units }, (_, i) => r.aiCombined && i === r.units - 1 ? 'AI 平均' : seatLabel(r.slots[i], r.aiSlot));
+  if (box) mountSheetPanel(box, fromRanking(S.board ? S.board.competition.name : '', r, labels), { onError: e => toast(e.message, 'bad') });
 }
 
 function settleHtml(r) {

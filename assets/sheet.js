@@ -14,9 +14,9 @@ const fmt = n => n === null || n === undefined || Number.isNaN(n) ? '' : String(
 function judgeLabel(j) { return j.label || '評審' + j.slot; }
 
 /** 後台排名資料（adminRanking）→ 共用格式 */
-export function fromRanking(name, r) {
+export function fromRanking(name, r, labels = []) {
   return {
-    name, judgeCount: r.units,   // 和公開結果一致（AI 合併時算一位）
+    name, labels, judgeCount: r.units,   // 和公開結果一致（AI 合併時算一位）
     categories: r.categories.filter(c => !c.empty && c.rows.length).map(c => ({
       category: c.category, label: c.categoryLabel, items: c.items,
       teams: c.rows.map(x => ({ code: x.code, name: x.name, workTitle: x.workTitle, rank: x.rank, tied: x.tied, average: x.average,
@@ -93,6 +93,24 @@ function judgeSheet(data, cat, slot) {
     return `<tr class="tall"><td>${esc(t.no)}</td><td>${titleCell(t)}</td>${cells}<td class="num">${j ? esc(j.total) : ''}</td><td>${j ? nl(j.strengths || '') : ''}</td><td>${j ? nl(j.improvements || '') : ''}</td></tr>`;
   }).join('');
   return { key: `${cat.category}-j${slot}`, label: `${cat.label}｜評審${slot}`, html: sheetHtml(`${data.name}評分表(${cat.label})　評審${slot}`, widths, head, body, '') };
+}
+
+/** 分數總表：名次、編號、題目、每位評審的總分、總分和、平均（一個組別一張；欄位名稱公開頁只有編號） */
+export function scoreSheets(data) {
+  const n = data.judgeCount || 0;
+  const names = Array.from({ length: n }, (_, i) => (data.labels && data.labels[i]) || '評審' + (i + 1));
+  const widths = [W_RANK, 40, null, ...names.map(() => 66), W_TOTAL, W_TOTAL];
+  const head = th('名次') + th('編號') + th('題目') + names.map(x => th(esc(x))).join('') + th('總分和') + th('平均');
+  return data.categories.map(cat => {
+    const body = summaryRows(cat).map(t => {
+      const totals = names.map((_, i) => (t.judges.find(j => j.slot === i + 1) || {}).total);
+      return `<tr><td class="num">${t.rank ? esc(t.rank) + (t.tied ? '<br>(並列)' : '') : ''}</td><td>${esc(t.no)}</td><td>${titleCell(t)}</td>
+        ${totals.map(v => `<td class="num">${fmt(v)}</td>`).join('')}
+        <td class="num">${fmt(totals.reduce((a, b) => a + (b || 0), 0))}</td><td class="num"><b>${typeof t.average === 'number' ? t.average.toFixed(2) : ''}</b></td></tr>`;
+    }).join('');
+    return { key: cat.category + '-score', label: `${cat.label}｜分數總表`,
+      html: sheetHtml(`${data.name}分數總表(${cat.label})`, widths, head, body, '平均＝各評審總分的平均；名次為本組別內的名次') };
+  });
 }
 
 /** 全部成績表：每個組別先「平均」，再每位評審一張 */
@@ -258,7 +276,8 @@ export function mountSheetPanel(container, data, { onError = () => {} } = {}) {
   const summaries = all.filter(s => s.summary).map(s => s.html); // Word 版成績總表（不分頁、不縮小，由 Word 自然換頁）
   if (!data.categories.length) { container.innerHTML = ''; return; }
   const opts = loadOpts();
-  let cur = -1;          // -1＝成績總表（輸出預覽）；其他＝評審單張表
+  const scores = scoreSheets(data);
+  let cur = -2;          // -2＝分數總表；-1＝成績總表（輸出預覽）；其他＝評審單張表
   let layout = null;     // layoutSummary 的結果
   let seq = 0;
   const safe = s => s.replace(/[\\/:*?"<>|]/g, '');
@@ -282,11 +301,11 @@ export function mountSheetPanel(container, data, { onError = () => {} } = {}) {
   };
 
   const draw = () => {
-    const onSummary = cur < 0;
+    const onSummary = cur === -1, onScore = cur === -2;
     container.innerHTML = `<div class="card stack">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">成績表（評分表格式）</h2>
-        <div class="row">${onSummary ? '' : '<button class="btn" data-sheet="one">下載這一張 PDF</button><button class="btn" data-word="one">下載這一張 Word</button>'}
-          <button class="btn primary" data-sheet="all" ${layout ? '' : 'disabled'}>下載成績總表 PDF（共 ${pageCount() || '…'} 頁）</button>
+        <div class="row">${onScore ? '<button class="btn primary" data-sheet="score">下載分數總表 PDF</button><button class="btn" data-word="score">下載分數總表 Word</button>' : ''}${onSummary || onScore ? '' : '<button class="btn" data-sheet="one">下載這一張 PDF</button><button class="btn" data-word="one">下載這一張 Word</button>'}
+          <button class="btn ${onScore ? '' : 'primary'}" data-sheet="all" ${layout ? '' : 'disabled'}>下載成績總表 PDF（共 ${pageCount() || '…'} 頁）</button>
           <button class="btn" data-word="all">下載成績總表 Word</button></div></div>
       <p class="muted small" style="margin:0">版面比照初賽評分表：A4 橫式、標楷體、四邊留白 1.5 公分。成績總表＝各組別的各項平均、總分、名次、各評審總分與評語及建議；另有每位評審各一張，可在下方選擇後單張下載。評審只顯示編號，不顯示姓名。Word 檔可自行修改：文字大小用上面選的（自動＝12pt），不自動縮小，放不下時由 Word 自然換頁、表頭每頁重複。</p>
       <div class="row sheet-opts">
@@ -294,8 +313,8 @@ export function mountSheetPanel(container, data, { onError = () => {} } = {}) {
         <label>文字大小 <select data-opt="size"><option value="0" ${!opts.size ? 'selected' : ''}>自動（盡量大，最大 12pt＝範本）</option>${SIZE_CHOICES.map(s => `<option value="${s}" ${s === opts.size ? 'selected' : ''}>${s}pt${s === 12 ? '（範本）' : ''}</option>`).join('')}</select></label>
       </div>
       <p class="small" style="margin:0" data-status>輸出結果：${status()}</p>
-      <div class="row sheet-tabs"><button class="chip ${onSummary ? 'accent' : ''}" data-sheet-i="-1" type="button">成績總表（輸出預覽）</button>${sheets.map((s, i) => `<button class="chip ${i === cur ? 'accent' : ''}" data-sheet-i="${i}" type="button">${esc(s.label)}</button>`).join('')}</div>
-      ${onSummary ? `<div class="a4-preview">${previewHtml()}</div>` : `<div class="sheet-scroll">${sheets[cur].html}</div>`}
+      <div class="row sheet-tabs"><button class="chip ${onScore ? 'accent' : ''}" data-sheet-i="-2" type="button">分數總表</button><button class="chip ${onSummary ? 'accent' : ''}" data-sheet-i="-1" type="button">成績總表（輸出預覽）</button>${sheets.map((s, i) => `<button class="chip ${i === cur ? 'accent' : ''}" data-sheet-i="${i}" type="button">${esc(s.label)}</button>`).join('')}</div>
+      ${onSummary ? `<div class="a4-preview">${previewHtml()}</div>` : `<div class="sheet-scroll">${onScore ? scores.map(s => s.html).join('') : sheets[cur].html}</div>`}
     </div>`;
     if (onSummary) fitPreview();
   };
@@ -319,6 +338,15 @@ export function mountSheetPanel(container, data, { onError = () => {} } = {}) {
   container.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.sheetI !== undefined) { cur = Number(b.dataset.sheetI); draw(); return; }
+    if (b.dataset.sheet === 'score' || b.dataset.word === 'score') {
+      const old = b.textContent; b.disabled = true; b.textContent = '產生中…';
+      try {
+        if (b.dataset.word) await downloadDocx(scores.map(s => s.html), safe(`${data.name}_分數總表`) + '.docx', opts.size || 12);
+        else await downloadPdf(scores, safe(`${data.name}_分數總表`) + '.pdf');
+      } catch (err) { onError(err); }
+      finally { b.disabled = false; b.textContent = old; }
+      return;
+    }
     if (b.dataset.word) {
       const allW = b.dataset.word === 'all';
       const old = b.textContent; b.disabled = true; b.textContent = '產生 Word 中…';
