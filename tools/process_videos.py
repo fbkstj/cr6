@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -132,6 +133,36 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
 
 
+# 轉檔網頁（convert_web.py）用：要進度時設定 ON_PROGRESS(階段, 已處理秒數, 總秒數)；STOP＝True 就中斷
+ON_PROGRESS = None
+STOP = False
+
+
+class Stopped(Exception):
+    pass
+
+
+def run_ffmpeg(cmd: list[str], phase: str, total: float | None) -> subprocess.CompletedProcess:
+    """和 run() 一樣；有設定 ON_PROGRESS 時，邊跑邊回報進度並可中斷。錯誤訊息寫暫存檔，避免管線塞住。"""
+    if ON_PROGRESS is None:
+        return run(cmd)
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen([cmd[0], '-progress', 'pipe:1', '-nostats', *cmd[1:]], stdout=subprocess.PIPE,
+                                stderr=err, text=True, encoding='utf-8', errors='replace')
+        for line in proc.stdout:
+            if STOP:
+                proc.kill()
+                break
+            key, _, value = line.strip().partition('=')
+            if key == 'out_time_us' and value.isdigit():
+                ON_PROGRESS(phase, int(value) / 1e6, total or 0)
+        proc.wait()
+        if STOP:
+            raise Stopped()
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, proc.returncode, '', err.read().decode('utf-8', 'replace'))
+
+
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
     with path.open('rb') as f:
@@ -209,7 +240,7 @@ def check_source(path: Path, limits: bool = True) -> tuple[dict, list[str]]:
 
     if not problems:
         # 完整解碼一次，確認中間沒有壞掉的片段
-        r = run(['ffmpeg', '-v', 'error', '-nostdin', '-i', str(path), '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'])
+        r = run_ffmpeg(['ffmpeg', '-v', 'error', '-nostdin', '-i', str(path), '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'], '檢查影片', duration)
         lines = [ln for ln in r.stderr.splitlines() if ln.strip()]
         errors = serious_decode_errors(lines)
         if r.returncode != 0 or errors:
@@ -219,19 +250,19 @@ def check_source(path: Path, limits: bool = True) -> tuple[dict, list[str]]:
     return info, problems
 
 
-def encode(src: Path, dst: Path, params: dict) -> subprocess.CompletedProcess:
+def encode(src: Path, dst: Path, params: dict, duration: float | None = None) -> subprocess.CompletedProcess:
     # 先依旋轉標記轉正（ffmpeg 預設會做），再把短邊縮到指定值（最高 1080），不放大
     short = params.get('short', SHORT_SIDE)
     vf = (f"scale='if(gt(iw,ih),-2,min({short},iw))':'if(gt(iw,ih),min({short},ih),-2)',"
           "format=yuv420p")
-    return run([
+    return run_ffmpeg([
         'ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', str(src),
         '-map', '0:v:0', '-map', '0:a:0', '-vf', vf,
         '-c:v', 'libx264', '-preset', 'medium', '-crf', params['crf'],
         '-maxrate', params['maxrate'], '-bufsize', params['bufsize'], '-profile:v', 'high',
         '-c:a', 'aac', '-b:a', f"{params.get('audio', AUDIO_KBPS)}k", '-ac', '2',
         '-movflags', '+faststart', str(dst),
-    ])
+    ], '轉檔', duration)
 
 
 def make_playback(src: Path, dst: Path, source_duration: float, src_short: int = 1080) -> tuple[dict, list[str]]:
@@ -241,7 +272,11 @@ def make_playback(src: Path, dst: Path, source_duration: float, src_short: int =
     if not passes:
         return {}, [f'影片 {fmt_dur(source_duration)} 太長，播放版無法控制在 {MAX_OUTPUT_MB} MB 內']
     for params in passes:
-        r = encode(src, tmp, params)
+        try:
+            r = encode(src, tmp, params, source_duration)
+        except Stopped:
+            tmp.unlink(missing_ok=True)
+            raise
         if r.returncode != 0:
             last_problem = '轉檔失敗：' + (r.stderr.strip().splitlines() or ['未知錯誤'])[-1][:160]
             continue

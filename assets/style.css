@@ -107,10 +107,10 @@ th { font-size: .85rem; color: var(--muted); font-weight: 600; }
 
 /* 階段 */
 .steps { display: flex; gap: 0; flex-wrap: wrap; }
-.steps span { padding: 6px 12px; border: 1px solid var(--line); margin-right: -1px; font-size: .9rem; color: var(--muted); background: var(--surface); }
-.steps span:first-child { border-radius: 8px 0 0 8px; } .steps span:last-child { border-radius: 0 8px 8px 0; }
-.steps span.done { color: var(--ok); }
-.steps span.now { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.steps span, .steps a { text-decoration: none; padding: 6px 12px; border: 1px solid var(--line); margin-right: -1px; font-size: .9rem; color: var(--muted); background: var(--surface); }
+.steps > :first-child { border-radius: 8px 0 0 8px; } .steps > :last-child { border-radius: 0 8px 8px 0; }
+.steps .done { color: var(--ok); }
+.steps .now { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
 .stat { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
 .stat b { display: block; font-size: 1.5rem; }

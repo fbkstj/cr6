@@ -82,8 +82,14 @@ function viewOverview() {
   return `
   <div class="card stack">
     <h2>競賽階段</h2>
-    <div class="steps">${PHASES.map((p, i) => `<span class="${i < idx ? 'done' : i === idx ? 'now' : ''}">${i < idx ? '✓ ' : ''}${p[1]}</span>`).join('')}</div>
+    <div class="steps">${PHASES.map((p, i) => {
+      const cls = i < idx ? 'done' : i === idx ? 'now' : '', text = (i < idx ? '✓ ' : '') + p[1];
+      // 「轉檔」那一格可以按：啟動這台電腦的一鍵轉檔（pjconvert://，和「啟動本機評分」同一套安裝）
+      return p[0] === 'setup' ? `<a class="${cls}" href="pjconvert://start" data-launch title="按一下啟動這台電腦的轉檔">${text} ▶</a>` : `<span class="${cls}">${text}</span>`;
+    }).join('')}</div>
     <div class="row">${actions}</div>
+    <div class="muted small">按「轉檔 ▶」可開啟<b>這台電腦</b>的轉檔網頁：看各組作品、轉檔進度和檔名，轉完確認後再推送。</div>
+    <div id="launch-help" class="notice warn" hidden><b>按了「轉檔 ▶」沒有反應？</b>這台電腦還沒裝好啟動按鈕：在雲端硬碟「專題製作評分／AI評分結果」資料夾雙擊「AI評分網頁.bat」一次（裝好即可把那個視窗關掉），再回來按一次。也可以直接雙擊「專題製作評分」資料夾裡的「轉檔網頁.bat」。</div>
   </div>
   ${beforeJudging() ? guideCard(c.phase) + convertCard() : ''}
   <div class="card stack">

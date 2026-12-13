@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>影片轉檔</title>
+<style>
+  body { margin: 0; font-family: "Microsoft JhengHei", sans-serif; background: #f6f5f1; color: #1c2321; font-size: 17px; line-height: 1.6; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border: 1px solid #ddd9d0; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  h1 { margin: 0 0 8px; font-size: 1.4rem; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; }
+  .stat { border: 1px solid #ddd9d0; border-radius: 8px; padding: 6px 16px; min-width: 90px; }
+  .stat b { display: block; font-size: 1.6rem; }
+  button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid #bbb6aa; background: #fff; cursor: pointer; margin: 8px 8px 0 0; }
+  button.primary { background: #1f6f5c; border-color: #1f6f5c; color: #fff; font-weight: 700; }
+  button:disabled { opacity: .45; cursor: default; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border-bottom: 1px solid #e6e2da; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { color: #5d655f; font-weight: 400; white-space: nowrap; }
+  .done { color: #1f6f5c; } .pending { color: #9a6700; } .error { color: #b3261e; } .running { color: #175cd3; font-weight: 700; }
+  .muted { color: #6b736d; font-size: .9rem; }
+  td:first-child, td:nth-child(4), td:nth-child(6), td:last-child { white-space: nowrap; }
+  td.error { white-space: normal; }
+  progress { width: 100%; height: 18px; }
+  pre { max-height: 260px; overflow: auto; background: #f3f1ec; border-radius: 8px; padding: 10px; font-size: .85rem; white-space: pre-wrap; margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>影片轉檔</h1>
+    <div class="stats" id="stats"></div>
+    <button id="check">只檢查</button>
+    <button id="convert" class="primary">開始轉檔</button>
+    <button id="stop">停止</button>
+    <button id="push">推送到網站…</button>
+    <div id="now" style="margin-top:10px"></div>
+    <progress id="bar" max="100" hidden></progress>
+    <div class="muted">原始影片資料夾：<span id="src"></span></div>
+  </div>
+  <div class="card">
+    <div class="scroll"><table>
+      <thead><tr><th>組別</th><th>作品名稱</th><th>原始檔</th><th>轉檔進度</th><th>轉出的檔名</th><th>長度</th><th>網站</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="7" class="muted">讀取中…</td></tr></tbody>
+    </table></div>
+  </div>
+  <div class="card" id="problems" hidden></div>
+  <div class="card"><div class="muted">執行紀錄</div><pre id="log"></pre></div>
+</main>
+<script>
+const TOKEN = '__TOKEN__';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let data = null;
+
+function draw() {
+  const t = data.teams, j = data.job, count = f => t.filter(f).length;
+  $('stats').innerHTML = [['參賽組數', t.length], ['專題組', count(x => x.category === '專題組')], ['創意組', count(x => x.category === '創意組')],
+    ['已轉檔', count(x => x.status === 'done')], ['待轉檔', count(x => x.status === 'pending')], ['有問題', count(x => x.status === 'error')]]
+    .map(([k, v]) => `<div class="stat">${k}<b>${v}</b></div>`).join('');
+  const label = x => x.status === 'running' ? `${j.phase || '轉檔中'}${j.percent === null ? '…' : ' ' + j.percent + '%'}`
+    : x.status === 'done' ? '✓ 已完成' : x.status === 'pending' ? '○ ' + x.note : '✗ ' + x.note;
+  $('rows').innerHTML = t.map(x => `<tr>
+    <td><b>${esc(x.no)}</b><div class="muted">${esc(x.team)}・${esc(x.category)}</div></td>
+    <td>${esc(x.title) || '<span class="muted">—</span>'}</td>
+    <td>${esc(x.source)}<div class="muted">${x.sourceMb ? x.sourceMb + ' MB' : ''}</div></td>
+    <td class="${x.status}">${esc(label(x))}</td>
+    <td>${esc(x.output)}<div class="muted">${x.outputMb ? `${x.outputMb} MB・${esc(x.size)}` : ''}</div></td>
+    <td>${esc(x.duration)}</td>
+    <td class="${x.push && x.push !== '已推送' ? 'pending' : ''}">${x.push ? (x.push === '已推送' ? '已推送' : '未推送') : ''}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">還沒有影片。把學生影片放進「專題組」「創意組」資料夾。</td></tr>';
+  $('problems').hidden = !data.problems.length;
+  $('problems').innerHTML = '<b>沒有列入的檔案</b>' + data.problems.map(p => `<div><span class="error">${esc(p.status)}</span>　${esc(p.file)}　<span class="muted">${esc(p.note)}</span></div>`).join('');
+  $('now').textContent = j.now;
+  $('bar').hidden = !j.running || j.percent === null;
+  $('bar').value = j.percent || 0;
+  $('src').textContent = data.srcDir;
+  $('check').disabled = $('convert').disabled = j.running;
+  $('stop').disabled = !j.running;
+  $('push').disabled = j.running || !data.unpushed.length;
+  const log = $('log'), bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 5;
+  log.textContent = j.log.join('\n');
+  if (bottom) log.scrollTop = log.scrollHeight;
+}
+
+async function refresh() {
+  try {
+    const r = await (await fetch('/api/state')).json();
+    if (r.error) $('now').textContent = r.error; else { data = r; draw(); }
+  } catch (e) { $('now').textContent = '連不到轉檔程式（黑色視窗可能關掉了）。'; }
+}
+async function loop() { await refresh(); setTimeout(loop, data && data.job.running ? 2000 : 8000); }
+
+async function post(action) {
+  const r = await (await fetch('/api/' + action, { method: 'POST', headers: { 'X-Token': TOKEN } })).json();
+  if (r.error) alert(r.error);
+  await refresh();
+}
+$('check').onclick = () => post('check');
+$('convert').onclick = () => post('convert');
+$('stop').onclick = () => post('stop');
+$('push').onclick = () => {
+  if (confirm('以下影片的變更會推送到公開網站（所有人都看得到）：\n\n' + data.unpushed.join('\n') + '\n\n確定推送嗎？')) post('push');
+};
+loop();
+</script>
+</body>
+</html>
