@@ -540,7 +540,12 @@ function drawAi() {
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">AI 評分${d.aiSlot ? `（評審${d.aiSlot}）` : ''}</h2>
       <div class="row"><button class="btn" data-act="ai-copy-prompt" data-cat="all">複製 AI 評分提示詞</button>${d.canImport && drafts.length ? `<button class="btn primary" data-act="ai-adopt-all">全部送出（${drafts.length} 件暫存）</button>` : ''}${d.canImport ? `<button class="btn ${drafts.length ? '' : 'primary'}" data-act="ai-import">匯入 AI 評分檔…</button>` : ''}</div></div>
     ${head}
-    <div class="row"><a class="btn" href="pjscore://start">啟動本機評分</a><a class="btn" href="http://127.0.0.1:8795/" target="_blank" rel="noopener">開啟本機評分頁</a><span class="muted small">用這台電腦的 Claude、GPT Codex、Gemini 評分。「啟動」要先在這台電腦雙擊一次「AI評分結果／安裝啟動按鈕.bat」；已經啟動後用「開啟」。</span></div>
+    <div class="row"><a class="btn" href="pjscore://start" data-launch>啟動本機評分</a><a class="btn" href="http://127.0.0.1:8795/" target="_blank" rel="noopener">開啟本機評分頁</a><span class="muted small">用這台電腦的 Claude、GPT Codex、Gemini 評分；評分網頁已經開著時用「開啟」。<b>換新電腦第一次用</b>：先在那台電腦的雲端硬碟「專題製作評分／AI評分結果」資料夾雙擊「AI評分網頁.bat」一次，之後「啟動」才會有反應。</span></div>
+    <div id="launch-help" class="notice warn" hidden><b>按了「啟動本機評分」沒有反應？</b>這台電腦還沒裝好啟動按鈕（每台電腦要各裝一次）。<br>
+      1. 在這台電腦打開 Google 雲端硬碟的「專題製作評分／AI評分結果」資料夾。<br>
+      2. 雙擊「AI評分網頁.bat」：會自動裝好按鈕並打開評分網頁（黑色視窗評分期間不要關）。<br>
+      3. 以後就能直接按「啟動本機評分」；瀏覽器詢問時按「開啟」（可勾「一律允許」）。<br>
+      <span class="muted small">需要這台電腦已安裝 Python，並登入要用的 AI 工具（Claude、Codex、Gemini）。磁碟代號改變時，再雙擊一次就會更新。</span></div>
     <p class="muted small" style="margin:0">AI 評分在系統外完成：按標題列的「複製 AI 評分提示詞」（已帶入全部作品的影片網址）貼到外部 AI，AI 會輸出一個合併的 JSON（專題組、創意組在一起），存成一個檔案，再按「匯入 AI 評分檔」；也可以每組單獨評：按該組的「複製提示詞」，每組存成一個 JSON 檔（檔名含組別，例如 team01.json）。<br>
       可以先「暫存」（只看、不計入平均），看過（可以按「修改」調整）再按「送出」才算成一位評審；也可以直接送出。有項目判斷不了或格式不對時標成「需要處理」，可以重新匯入，或由主辦人員補分並寫理由。合併檔的格式見 tools/README.md。<br>「複製 AI 評分提示詞」（全部作品）已要求 AI 在專題組、創意組各自內不要同分、要分出高下；每組單獨評的提示詞看不到其他組，無法做到，同分時由結算頁的同分處理決定名次。</p>
   </div>
@@ -944,6 +949,20 @@ function viewLogs() {
 /* ───────────── 事件 ───────────── */
 document.getElementById('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
 $('#logout').addEventListener('click', logout);
+
+// 「啟動本機評分」：瀏覽器沒辦法直接知道 pjscore:// 有沒有安裝。有安裝時會跳出詢問框或打開程式（頁面失去焦點）；
+// 2.5 秒內頁面一直在前景，多半是這台電腦還沒裝，顯示安裝步驟。
+main.addEventListener('click', e => {
+  if (!e.target.closest('a[data-launch]')) return;
+  let left = false;
+  const away = () => { left = true; };
+  window.addEventListener('blur', away, { once: true });
+  setTimeout(() => {
+    window.removeEventListener('blur', away);
+    const help = $('#launch-help');
+    if (help && !left && document.hasFocus() && document.visibilityState === 'visible') help.hidden = false;
+  }, 2500);
+});
 
 main.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]');
