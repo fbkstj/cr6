@@ -1,7 +1,7 @@
 // 主辦方後台（P3：競賽階段、作品與影片、評審與帳號、評分表、競賽設定、操作紀錄）
 import { call, requireRole, logout, esc, fmtTime, fmtDur, fmtSec, fmtSize, toLocalInput, fromLocalInput,
   toast, dialog, dialogValues, confirmBox, busy, devBanner } from './app.js';
-import { fromRanking, mountSheetPanel } from './sheet.js?v=20261123t';
+import { fromRanking, mountSheetPanel } from './sheet.js?v=20261213d';
 import { splitAiJson } from './aifile.js';
 
 const $ = s => document.querySelector(s);
@@ -19,7 +19,14 @@ const ACTION = {
   ai_start: '開始 AI 評分', ai_score: 'AI 評分送出', ai_needs_review: 'AI 評分需要處理', ai_finalize: 'AI 評分補分', ai_draft: 'AI 評分暫存', ai_adopt: '送出 AI 評分', ai_edit_draft: '修改暫存的 AI 評分',
 };
 /** 席位名稱（後台才標示 AI；公開頁只有編號） */
-const seatLabel = (n, aiSlot) => `評審${n}${n === aiSlot ? '（AI）' : ''}`;
+const seatLabel = (n, aiSlot) => {
+  const ai = ((S.board && S.board.competition.aiList) || []).find(x => x.slot === n && x.key !== 'external');
+  return `評審${n}${ai ? `（${ai.name}）` : n === aiSlot ? '（Gemini）' : ''}`;
+};
+/** Gemini 以外的 AI 評審（Claude、GPT Codex） */
+const extraAis = () => ((S.board && S.board.competition.aiList) || []).filter(x => x.key !== 'external');
+const extraAiText = fmt => extraAis().map(fmt).join('')
+const uncountedAis = () => ((S.board && S.board.competition.aiList) || []).filter(x => !x.counted)
 const SCORE_CHIP = { none: '', draft: 'info', submitted: 'ok', returned: 'warn' };
 const HIST = { submit: '正式送出', return: '退回', resubmit: '修改後重新送出', reassign: '改派' };
 const phaseName = k => (PHASES.find(p => p[0] === k) || [k, k])[1];
@@ -97,8 +104,8 @@ function viewOverview() {
   </div>
   <div class="card stack">
     <h2>評審席位</h2>
-    <p class="muted small" style="margin:0">${c.judgeCount === 0 ? `<b>只有 AI 評分</b>：沒有老師評審，AI 評審是評審${c.aiSlot}（外部 AI 評完後在「AI 評分」分頁匯入），每件作品收齊 1 份 AI 評分就能結算。` : `老師評審：${c.judgeCount} 人。${teacherSlots().length < c.judgeCount ? `<span class="chip warn">還差 ${c.judgeCount - teacherSlots().length} 位</span>` : chip('已排滿', 'ok')}
-      ${c.aiJudge ? `　AI 評審：評審${c.aiSlot}（外部 AI 評完後匯入）。每件作品要收齊 ${c.seats} 份評分。` : '　沒有 AI 評審。'}`}</p>
+    <p class="muted small" style="margin:0">${c.judgeCount === 0 ? `<b>只有 AI 評分</b>：沒有老師評審，AI 評審是評審${c.aiSlot}（Gemini 評完後在「AI 評分」分頁匯入）${extraAiText(x => `、${x.name} 是評審${x.slot}`)}，每件作品收齊 ${c.seats} 份 AI 評分就能結算。` : `老師評審：${c.judgeCount} 人。${teacherSlots().length < c.judgeCount ? `<span class="chip warn">還差 ${c.judgeCount - teacherSlots().length} 位</span>` : chip('已排滿', 'ok')}
+      ${c.aiJudge ? `　AI 評審：評審${c.aiSlot}（Gemini 評完後匯入）${extraAiText(x => `、${x.name} 評審：評審${x.slot}`)}。每件作品要收齊 ${c.seats} 份評分。` : '　沒有 AI 評審。'}`}</p>
   </div>`;
 }
 
@@ -200,7 +207,7 @@ async function previewJudging(btn) {
     ${p.problems.length ? `<div class="notice bad"><b>還不能開始：</b><ul style="margin:.4em 0 0 1.2em;padding:0">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     <div><b>會進入評分（${p.willLock.length} 組）：</b> ${p.willLock.map(esc).join('、') || '無'}</div>
     <div><b>不進入評分（${p.excluded.length} 組）：</b> ${p.excluded.map(e => `${esc(e.code)}（${esc(e.reason)}）`).join('、') || '無'}</div>
-    <div><b>評審：</b>${S.board.competition.judgeCount === 0 ? `只有 AI 評分（AI 評審＝評審${S.board.competition.aiSlot}，每件作品收齊 1 份）` : `老師 ${S.board.competition.judgeCount} 人${S.board.competition.aiJudge ? `＋AI 評審（評審${S.board.competition.aiSlot}），每件作品收齊 ${S.board.competition.seats} 份` : '（沒有 AI 評審）'}`}</div>
+    <div><b>評審：</b>${S.board.competition.judgeCount === 0 ? `只有 AI 評分（AI 評審＝評審${S.board.competition.aiSlot}${extraAiText(x => `、${x.name}＝評審${x.slot}`)}，每件作品收齊 ${S.board.competition.seats} 份）` : `老師 ${S.board.competition.judgeCount} 人${S.board.competition.aiJudge ? `＋AI 評審（評審${S.board.competition.aiSlot}）${extraAiText(x => `＋${x.name}（評審${x.slot}）`)}，每件作品收齊 ${S.board.competition.seats} 份` : '（沒有 AI 評審）'}`}</div>
     ${p.problems.length ? '' : '<div class="notice warn">開始評分後，<b>不能再更換正式版本、評分表、評審人數與 AI 評審設定</b>。</div>'}`;
   if (p.problems.length) { await dialog(html, [{ label: '知道了', value: false, primary: true }]); return; }
   if (!(await confirmBox(html, '確定開始評分'))) return;
@@ -373,7 +380,7 @@ function viewScores() {
       <div class="stats">${r.judges.map(j => `<div class="stat"><span class="muted small">${seatLabel(j.slot, r.aiSlot)}・${esc(j.name || '未指派')}</span><b>${j.done} / ${r.totalWorks}</b></div>`).join('')}</div>
     </div>
     <div class="card stack">
-      <p class="muted small" style="margin:0">點有分數的格子可以查看內容、更正歷程，或退回給評審修改。每件作品要收齊 ${r.needed} 份「已送出」才會計算平均${r.aiSlot && !r.aiCounted ? '（AI 評審的分數目前設為不計入平均，只當參考）' : ''}。</p>
+      <p class="muted small" style="margin:0">點有分數的格子可以查看內容、更正歷程，或退回給評審修改。每件作品要收齊 ${r.needed} 份「已送出」才會計算平均${uncountedAis().length ? `（${uncountedAis().map(x => x.name).join('、')} 的分數目前不計入平均，只當參考）` : ''}。</p>
       <div class="table-wrap"><table>
         <thead><tr><th>作品</th>${r.judges.map(j => `<th>${seatLabel(j.slot, r.aiSlot)}</th>`).join('')}<th>收齊</th></tr></thead>
         <tbody>${r.rows.map(row => `<tr>
@@ -471,23 +478,22 @@ function settleHtml(r) {
   <div class="card stack">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">結算與公布</h2><div class="row">${actions}</div></div>
     ${status}
-    ${r.aiEnabled && S.board.competition.judgeCount === 0 ? '<div class="small muted">只有 AI 評分：平均就是 AI 評審的分數。</div>' : ''}
-    ${r.aiEnabled && S.board.competition.judgeCount > 0 ? `<label class="check"><input type="checkbox" data-act="ai-counted" ${r.aiCounted ? 'checked' : ''} ${r.phase === 'published' ? 'disabled' : ''}> 平均計入 AI 評審的分數（AI 分數照樣保存；不勾選時 AI 只當參考，不影響平均、名次與公布）</label>${r.phase === 'published' ? '<div class="small muted">已公布，要改請先撤回。</div>' : ''}` : ''}
-    <p class="muted small" style="margin:0">平均 = ${N} 位評審${r.aiCounted ? `（含 AI 評審＝評審${r.aiSlot}）` : r.aiEnabled ? '（AI 評審分數不計入）' : ''}總分的和 ÷ ${N}。名次比的是未四捨五入的平均；專題組、創意組各自排名；同分時由主辦方決定先後或並列，並填寫理由。</p>
+    ${countedBoxes(r)}
+    <p class="muted small" style="margin:0">平均 = ${r.aiCombined ? `（${S.board.competition.judgeCount} 位老師總分＋AI 平均）÷ ${r.units}（${countedText(r)}）。` : `${N} 位評審${r.aiEnabled ? `（${countedText(r)}）` : ''}總分的和 ÷ ${N}。`}名次比的是未四捨五入的平均；專題組、創意組各自排名；同分時由主辦方決定先後或並列，並填寫理由。</p>
   </div>
   ${r.ties.length ? `<div class="card stack"><h2>同分處理</h2>${ties}</div>` : ''}
   ${r.categories.filter(cat => !cat.empty).map(cat => `<div class="card stack">
     <h2>${esc(cat.categoryLabel)}排名${r.phase === 'judging' ? '（預覽）' : ''}</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>名次</th><th>作品</th>${Array.from({ length: N }, (_, i) => `<th>${seatLabel(i + 1, r.aiSlot)}</th>`).join('')}<th>總分和</th><th>平均</th>${r.aiEnabled && !r.aiCounted ? '<th>AI 參考分</th>' : ''}</tr></thead>
+      <thead><tr><th>名次</th><th>作品</th>${r.slots.map(n => `<th>${seatLabel(n, r.aiSlot)}</th>`).join('')}${r.aiCombined ? '<th>AI 平均</th>' : ''}<th>總分和</th><th>平均</th>${r.refAis.map(x => `<th>${x.name} 參考分</th>`).join('')}</tr></thead>
       <tbody>
         ${cat.rows.map(x => `<tr><td><b>${x.rank}</b>${x.tied ? ' <span class="chip warn">並列</span>' : ''}</td>
           <td><b>${esc(x.code)}</b> ${esc(x.name)}<br><span class="muted small">${esc(x.workTitle)}</span></td>
-          ${Array.from({ length: N }, (_, i) => { const j = x.judges.find(y => y.slot === i + 1); return `<td>${j ? j.total : '—'}</td>`; }).join('')}
-          <td>${x.sum}</td><td><b>${x.average.toFixed(2)}</b></td>${r.aiEnabled && !r.aiCounted ? `<td class="muted">${x.aiTotal ?? '—'}</td>` : ''}</tr>`).join('')}
+          ${r.slots.map(n => { const j = x.judges.find(y => y.slot === n); return `<td>${j ? j.total : '—'}</td>`; }).join('')}
+          ${r.aiCombined ? `<td><b>${x.aiMean}</b></td>` : ''}<td>${x.sum}</td><td><b>${x.average.toFixed(2)}</b></td>${r.refAis.map(a => `<td class="muted">${x[a.key === 'external' ? 'aiTotal' : a.key + 'Total'] ?? '—'}</td>`).join('')}</tr>`).join('')}
         ${cat.incomplete.map(x => `<tr class="muted"><td>—</td><td><b>${esc(x.code)}</b> ${esc(x.name)}</td>
-          ${Array.from({ length: N }, (_, i) => { const j = x.judges.find(y => y.slot === i + 1); return `<td>${j ? j.total : '—'}</td>`; }).join('')}
-          <td colspan="${r.aiEnabled && !r.aiCounted ? 3 : 2}"><span class="chip warn">待完成 ${x.submitted}/${N}</span></td></tr>`).join('')}
+          ${r.slots.map(n => { const j = x.judges.find(y => y.slot === n); return `<td>${j ? j.total : '—'}</td>`; }).join('')}
+          <td colspan="${(r.aiCombined ? 3 : 2) + r.refAis.length}"><span class="chip warn">待完成 ${x.submitted}/${N}</span></td></tr>`).join('')}
       </tbody>
     </table></div>
   </div>`).join('')}
@@ -505,6 +511,29 @@ function downloadCsv(filename, csv) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+/** 結算頁：每個 AI 各一個「分數計入平均」勾選框 */
+function countedBoxes(r) {
+  const list = (S.board && S.board.competition.aiList) || [];
+  if (!r.aiEnabled || !list.length) return '';
+  if (S.board.competition.judgeCount === 0 && list.length === 1) return `<div class="small muted">只有 AI 評分：平均就是 ${list[0].name} 的分數。</div>`;
+  return `<div class="row"><b class="small">AI 分數計入平均：</b>${list.map(x => `<label class="check"><input type="checkbox" data-act="ai-counted" data-source="${x.key}" ${x.counted ? 'checked' : ''} ${r.phase === 'published' ? 'disabled' : ''}> ${x.name}</label>`).join('')}</div>
+    ${combineRadios(r, list)}
+    <div class="small muted">沒勾的 AI 分數照樣保存，只當參考，不影響平均、名次與公布。${r.phase === 'published' ? '已公布，要改請先撤回。' : ''}</div>`;
+}
+/** AI 分數的算法（只有老師＋兩個以上勾選的 AI 時有差別） */
+function combineRadios(r, list) {
+  const n = list.filter(x => x.counted).length, t = S.board.competition.judgeCount;
+  if (!t || n < 2) return '';
+  const on = !!S.board.competition.aiCombined, off = r.phase === 'published' ? 'disabled' : '';
+  const radio = (value, checked, text) => `<label class="check"><input type="radio" name="ai-combined" data-act="ai-combined" value="${value}" ${checked ? 'checked' : ''} ${off}> ${text}</label>`;
+  return `<div class="row"><b class="small">AI 分數算法：</b>${radio('0', !on, `每個 AI 各算一位（AI 佔 ${Math.round(n / (t + n) * 100)}%）`)}${radio('1', on, `${n} 個 AI 平均，合起來算一位（AI 佔 ${Math.round(100 / (t + 1))}%）`)}</div>`;
+}
+/** 平均是由誰組成的 */
+function countedText(r) {
+  const list = ((S.board && S.board.competition.aiList) || []).filter(x => x.counted);
+  return list.length ? `含 ${list.map(x => `${x.name}＝評審${x.slot}`).join('、')}` : 'AI 分數不計入';
+}
+
 /* ───────────── AI 評分（P7） ───────────── */
 const AI = { data: null };
 const AI_CHIP = { uploading: 'info', processing: 'info', generating: 'info', finishing: 'info', done: 'ok', needs_review: 'warn', finalized: 'ok', failed: 'bad', draft: 'info' };
@@ -517,6 +546,30 @@ const aiItemsOfTeam = teamId => {
   return AI.data.itemsByCategory[row ? row.category : 'project'];
 };
 const aiActive = run => run && ['uploading', 'processing', 'generating', 'finishing'].includes(run.status);
+/* 一件作品最多有三個 AI 席位：Gemini（列本身）、Claude（row.claude）、GPT Codex（row.codex） */
+const seatOfRow = (r, key) => (key === 'external' ? r : r[key]);
+const aiEntries = () => AI.data.rows.flatMap(r => AI.data.aiList.map(x => seatOfRow(r, x.key)).filter(Boolean).map(s => ({ code: r.code, score: s.score, run: s.run })));
+const aiOf = source => AI.data.aiList.find(x => x.key === (source || 'external'));
+const aiSlotOfRun = run => (aiOf(run && run.source) || {}).slot || AI.data.aiSlot;
+const aiWho = source => (source && source !== 'external' ? (aiOf(source) || {}).name || source : 'Gemini');
+/** 比較用分數：暫存優先（最新的），否則已送出的分數 */
+const aiShownTotal = s => aiDraftTotal(s.run) ?? s.score.total;
+const aiScoreHtml = s => `${chip(s.score.label, SCORE_CHIP[s.score.status])}${s.score.total !== null ? ` <b>${s.score.total}</b>` : ''}${aiDraftTotal(s.run) !== null ? `<div class="small">暫存 <b>${aiDraftTotal(s.run)}</b>　<span class="muted">未計入平均</span></div>` : ''}`;
+function aiRunHtml(s) {
+  const run = s.run;
+  if (!run) return '<span class="muted">—</span>';
+  return `${chip(run.statusLabel, AI_CHIP[run.status])}${aiActive(run) ? ' <span class="muted small">…</span>' : ''}
+    <div class="muted small">${fmtTime(run.startedAt)}${s.runCount > 1 ? `・共 ${s.runCount} 次` : ''}</div>
+    ${run.error ? `<div class="small" style="color:var(--bad)">${esc(run.error)}</div>` : ''}
+    ${run.status === 'needs_review' ? `<div class="small">${run.problems.map(esc).join('<br>')}</div>` : ''}`;
+}
+function aiButtons(s, canImport) {
+  const run = s.run, going = aiActive(run);
+  if (!run || going) return '';
+  return `<button class="btn small" data-act="ai-detail" data-id="${run.id}">詳情</button>
+    ${canImport && run.status === 'draft' ? `<button class="btn small" data-act="ai-edit" data-id="${run.id}">修改</button><button class="btn small primary" data-act="ai-adopt" data-id="${run.id}">送出</button>` : ''}
+    ${canImport && run.status === 'needs_review' ? `<button class="btn small primary" data-act="ai-fix" data-id="${run.id}">補分…</button>` : ''}`;
+}
 
 function viewAi() {
   main.innerHTML = '<div class="card"><p class="muted">載入中…</p></div>';
@@ -534,11 +587,15 @@ function drawAi() {
   const head = !d.enabled ? '<div class="notice">這個競賽沒有開啟 AI 評審（在「競賽設定」開啟，開始評分後就不能改）。</div>'
     : ['setup', 'collecting'].includes(d.phase) ? '<div class="notice">開始評分（鎖定版本）之後才能匯入 AI 評分。</div>'
     : !d.canImport ? `<div class="notice">目前是「${esc(d.phaseLabel)}」階段，不能再匯入 AI 評分。</div>` : '';
-  const drafts = d.rows.filter(r => r.run && r.run.status === 'draft');
+  const ais = d.aiList, two = ais.length > 1;   // two：不只一個 AI，表格改成並列比較
+  const nameOf = x => (x.key === 'external' ? 'Gemini' : x.name);
+  const count = ais.length === 3 ? '三者' : '兩者';
+  const drafts = aiEntries().filter(e => e.run && e.run.status === 'draft');
+  const importBtn = (source, label) => `<button class="btn ${drafts.length ? '' : 'primary'}" data-act="ai-import" data-source="${source}">${label}</button>`;
   main.innerHTML = `
   <div class="card stack">
-    <div class="row" style="justify-content:space-between"><h2 style="margin:0">AI 評分${d.aiSlot ? `（評審${d.aiSlot}）` : ''}</h2>
-      <div class="row"><button class="btn" data-act="ai-copy-prompt" data-cat="all">複製 AI 評分提示詞</button>${d.canImport && drafts.length ? `<button class="btn primary" data-act="ai-adopt-all">全部送出（${drafts.length} 件暫存）</button>` : ''}${d.canImport ? `<button class="btn ${drafts.length ? '' : 'primary'}" data-act="ai-import">匯入 AI 評分檔…</button>` : ''}</div></div>
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">AI 評分${two ? `（${ais.map(x => `${nameOf(x)}＝評審${x.slot}`).join('、')}）` : d.aiSlot ? `（評審${d.aiSlot}）` : ''}</h2>
+      <div class="row"><button class="btn" data-act="ai-copy-prompt" data-cat="all">複製 Gemini 提示詞</button>${d.canImport && drafts.length ? `<button class="btn primary" data-act="ai-adopt-all">全部送出（${drafts.length} 件暫存）</button>` : ''}${!d.canImport ? '' : two ? ais.map(x => importBtn(x.key, `匯入 ${nameOf(x)} 評分檔…`)).join('') : importBtn('external', '匯入 Gemini 評分檔…')}</div></div>
     ${head}
     <div class="row"><a class="btn" href="pjscore://start" data-launch>啟動本機評分</a><a class="btn" href="http://127.0.0.1:8795/" target="_blank" rel="noopener">開啟本機評分頁</a><span class="muted small">用這台電腦的 Claude、GPT Codex、Gemini 評分；評分網頁已經開著時用「開啟」。<b>換新電腦第一次用</b>：先在那台電腦的雲端硬碟「專題製作評分／AI評分結果」資料夾雙擊「AI評分網頁.bat」一次，之後「啟動」才會有反應。</span></div>
     <div id="launch-help" class="notice warn" hidden><b>按了「啟動本機評分」沒有反應？</b>這台電腦還沒裝好啟動按鈕（每台電腦要各裝一次）。<br>
@@ -546,28 +603,25 @@ function drawAi() {
       2. 雙擊「AI評分網頁.bat」：會自動裝好按鈕並打開評分網頁（黑色視窗評分期間不要關）。<br>
       3. 以後就能直接按「啟動本機評分」；瀏覽器詢問時按「開啟」（可勾「一律允許」）。<br>
       <span class="muted small">需要這台電腦已安裝 Python，並登入要用的 AI 工具（Claude、Codex、Gemini）。磁碟代號改變時，再雙擊一次就會更新。</span></div>
-    <p class="muted small" style="margin:0">AI 評分在系統外完成：按標題列的「複製 AI 評分提示詞」（已帶入全部作品的影片網址）貼到外部 AI，AI 會輸出一個合併的 JSON（專題組、創意組在一起），存成一個檔案，再按「匯入 AI 評分檔」；也可以每組單獨評：按該組的「複製提示詞」，每組存成一個 JSON 檔（檔名含組別，例如 team01.json）。<br>
-      可以先「暫存」（只看、不計入平均），看過（可以按「修改」調整）再按「送出」才算成一位評審；也可以直接送出。有項目判斷不了或格式不對時標成「需要處理」，可以重新匯入，或由主辦人員補分並寫理由。合併檔的格式見 tools/README.md。<br>「複製 AI 評分提示詞」（全部作品）已要求 AI 在專題組、創意組各自內不要同分、要分出高下；每組單獨評的提示詞看不到其他組，無法做到，同分時由結算頁的同分處理決定名次。</p>
+    <p class="muted small" style="margin:0">AI 評分在系統外完成：按標題列的「複製 Gemini 提示詞」（已帶入全部作品的影片網址）貼到Gemini，AI 會輸出一個合併的 JSON（專題組、創意組在一起），存成一個檔案，再按「匯入 AI 評分檔」；也可以每組單獨評：按該組的「複製提示詞」，每組存成一個 JSON 檔（檔名含組別，例如 team01.json）。<br>
+      可以先「暫存」（只看、不計入平均），看過（可以按「修改」調整）再按「送出」才算成一位評審；也可以直接送出。有項目判斷不了或格式不對時標成「需要處理」，可以重新匯入，或由主辦人員補分並寫理由。合併檔的格式見 tools/README.md。<br>「複製 Gemini 提示詞」（全部作品）已要求 AI 在專題組、創意組各自內不要同分、要分出高下；每組單獨評的提示詞看不到其他組，無法做到，同分時由結算頁的同分處理決定名次。</p>    ${two ? `<p class="small" style="margin:0"><b>${ais.map(nameOf).join('、')} 各評一次</b>，分別匯入、各算一位評審，一起平均。下表的「${count}平均」與「差距」（最高減最低）只供比較（含暫存分數）；正式平均看「結算與公布」。每個 AI 都要在看其他 AI 的分數之前評完，結果才是獨立的。</p>` : ''}
   </div>
   <div class="card">
     <div class="table-wrap"><table>
-      <thead><tr><th>作品</th><th>AI 評分</th><th>最近一次匯入</th><th></th></tr></thead>
+      <thead><tr><th>作品</th>${two ? `${ais.map(x => `<th>${esc(nameOf(x))}</th>`).join('')}<th>${count}平均</th><th>差距</th>` : '<th>AI 評分</th><th>最近一次匯入</th><th></th>'}</tr></thead>
       <tbody>${d.rows.map(r => {
-        const run = r.run, going = aiActive(run);
-        return `<tr>
-        <td><b>${esc(r.code)}</b> ${esc(r.name)} <span class="chip">${esc(r.categoryLabel)}</span><br><span class="muted small">${esc(r.workTitle)}・${fmtDur(r.duration)}</span></td>
-        <td>${chip(r.score.label, SCORE_CHIP[r.score.status])}${r.score.total !== null ? ` <b>${r.score.total}</b>` : ''}${aiDraftTotal(r.run) !== null ? `<div class="small">暫存 <b>${aiDraftTotal(r.run)}</b>　<span class="muted">未計入平均</span></div>` : ''}</td>
-        <td>${run ? `${chip(run.statusLabel, AI_CHIP[run.status])}${going ? ' <span class="muted small">…</span>' : ''}
-          <div class="muted small">${fmtTime(run.startedAt)}${r.runCount > 1 ? `・共 ${r.runCount} 次` : ''}</div>
-          ${run.error ? `<div class="small" style="color:var(--bad)">${esc(run.error)}</div>` : ''}
-          ${run.status === 'needs_review' ? `<div class="small">${run.problems.map(esc).join('<br>')}</div>` : ''}` : '<span class="muted">—</span>'}</td>
-        <td><div class="row">
-          ${run && !going ? `<button class="btn small" data-act="ai-detail" data-id="${run.id}">詳情</button>` : ''}
-          ${aiVideoUrl(r.code) ? `<button class="btn small" data-act="ai-copy-prompt" data-code="${esc(r.code)}">複製提示詞</button>` : ''}
-          ${d.canImport && run && run.status === 'draft' && !going ? `<button class="btn small" data-act="ai-edit" data-id="${run.id}">修改</button><button class="btn small primary" data-act="ai-adopt" data-id="${run.id}">送出</button>` : ''}
-          ${d.canImport && run && run.status === 'needs_review' && !going ? `<button class="btn small primary" data-act="ai-fix" data-id="${run.id}">補分…</button>` : ''}
-        </div></td></tr>`;
-      }).join('') || '<tr><td colspan="4" class="muted">還沒有進入評分的作品</td></tr>'}</tbody>
+        const copy = `<button class="btn small" data-act="ai-copy-prompt" data-code="${esc(r.code)}">複製提示詞</button>`;
+        const work = `<td><b>${esc(r.code)}</b> ${esc(r.name)} <span class="chip">${esc(r.categoryLabel)}</span><br><span class="muted small">${esc(r.workTitle)}・${fmtDur(r.duration)}</span>${two && aiVideoUrl(r.code) ? `<br>${copy}` : ''}</td>`;
+        if (!two) return `<tr>${work}<td>${aiScoreHtml(r)}</td><td>${aiRunHtml(r)}</td><td><div class="row">${aiButtons(r, d.canImport)}${aiVideoUrl(r.code) ? copy : ''}</div></td></tr>`;
+        const seats = ais.map(x => seatOfRow(r, x.key));
+        const totals = seats.map(aiShownTotal);
+        const all = totals.every(v => v !== null);
+        const hi = Math.max(...totals), lo = Math.min(...totals);
+        return `<tr>${work}
+        ${seats.map(s => `<td>${aiScoreHtml(s)}<div>${aiRunHtml(s)}</div><div class="row">${aiButtons(s, d.canImport)}</div></td>`).join('')}
+        <td>${all ? `<b>${(totals.reduce((a, b) => a + b, 0) / totals.length).toFixed(1)}</b>` : '<span class="muted">—</span>'}</td>
+        <td>${all ? `${hi - lo}${hi === lo ? '' : `<div class="muted small">${esc(nameOf(ais[totals.indexOf(hi)]))} 最高</div>`}` : '<span class="muted">—</span>'}</td></tr>`;
+      }).join('') || `<tr><td colspan="${two ? ais.length + 3 : 4}" class="muted">還沒有進入評分的作品</td></tr>`}</tbody>
     </table></div>
   </div>`;
 }
@@ -605,7 +659,7 @@ function aiVideoUrl(code) {
   return v && v.playbackPath ? new URL(v.playbackPath, location.href).href : '';
 }
 
-/** 給外部 AI 的評分提示詞：依目前的評分表產生，貼到外部 AI 使用 */
+/** 給Gemini 的評分提示詞：依目前的評分表產生，貼到Gemini 使用 */
 function aiPromptText(url, category) {
   const d = AI.data;
   const min = Math.max(30, Number(d.minCommentChars) || 0), max = Math.max(min, Number(d.maxCommentChars) || 300);
@@ -690,19 +744,21 @@ async function aiCopyPrompt(code, category) {
     ta.remove();
     if (!ok) { await dialog(`<h2>AI 評分提示詞</h2><p class="small muted">瀏覽器不允許自動複製，請手動全選複製：</p><textarea readonly rows="14" style="width:100%">${esc(text)}</textarea>`, [{ label: '關閉', value: true, primary: true }]); return; }
   }
-  toast(code ? `已複製 ${code} 的提示詞（含影片網址），貼到外部 AI` : '已複製提示詞（全部作品、含影片網址與兩份評分表）。貼到外部 AI，把它輸出的 JSON 存成一個檔案再匯入');
+  toast(code ? `已複製 ${code} 的提示詞（含影片網址），貼到Gemini` : '已複製提示詞（全部作品、含影片網址與兩份評分表）。貼到Gemini，把它輸出的 JSON 存成一個檔案再匯入');
 }
 
-/** 匯入外部 AI 評好的檔案：每個檔案一組（檔名要含 team01 這樣的組別），先預覽、確認後才送出 */
-function aiImportPick() {
+/** 匯入 Gemini 評好的檔案：每個檔案一組（檔名要含 team01 這樣的組別），先預覽、確認後才送出 */
+function aiImportPick(source) {
   const input = document.createElement('input');
   input.type = 'file'; input.accept = '.json,application/json'; input.multiple = true;
-  input.onchange = () => { if (input.files.length) aiImportRun([...input.files]).catch(e => toast(e.message, 'bad')); };
+  input.onchange = () => { if (input.files.length) aiImportRun([...input.files], source).catch(e => toast(e.message, 'bad')); };
   input.click();
 }
 
-async function aiImportRun(files) {
+async function aiImportRun(files, source = 'external') {
   const d = AI.data;
+  const extra = source !== 'external';
+  const who = aiWho(source), slot = aiOf(source).slot;
   const list = [];
   const seen = new Set();
   for (const f of files) {
@@ -716,7 +772,7 @@ async function aiImportRun(files) {
       const it = { file: entries.length > 1 || !/team\d{2}/i.test(f.name) ? `${f.name}（${e.code}）` : f.name, problems: [], code: e.code };
       const j = e.json;
       if (!row) it.problems.push(`${e.code} 不在評分名單中`);
-      else it.row = row;
+      else it.row = extra ? { ...row, ...row[source] } : row;
       if (seen.has(e.code)) it.problems.push(`${e.code} 在多個檔案裡重複`);
       seen.add(e.code);
       if (!Array.isArray(j.items)) it.problems.push('缺少 items 陣列');
@@ -735,23 +791,23 @@ async function aiImportRun(files) {
   }
   list.sort((a, b) => String(a.code || a.file).localeCompare(String(b.code || b.file)));
   const ok = list.filter(x => !x.problems.length);
-  const html = `<h2>匯入 AI 評分檔</h2>
+  const html = `<h2>匯入 ${who} 評分檔</h2>
     <div class="table-wrap"><table><thead><tr><th>檔案</th><th>作品</th><th>分項</th><th>合計</th><th></th></tr></thead><tbody>
     ${list.map(x => x.problems.length
       ? `<tr><td>${esc(x.file)}</td><td colspan="4"><span class="chip bad">略過</span> ${x.problems.map(esc).join('；')}</td></tr>`
       : `<tr><td>${esc(x.file)}</td><td><b>${esc(x.code)}</b> <span class="chip">${esc(x.row.categoryLabel)}</span> ${esc(x.row.workTitle)}</td><td>${x.scores.join('／')}</td><td><b>${x.total}</b></td>
-        <td>${x.rerun ? '<span class="chip warn">取代現有 AI 評分</span>' : ''}</td></tr>`).join('')}
+        <td>${x.rerun ? '<span class="chip warn">取代現有 ${who} 評分</span>' : ''}</td></tr>`).join('')}
     </tbody></table></div>
-    <p class="muted small" style="margin:0">${ok.length ? `確認後 ${ok.length} 件會送出到評審${d.aiSlot}（AI）。伺服器還會再驗證分數範圍、時間點與評語字數，沒通過的會標成「需要處理」。` : '沒有可以匯入的檔案。'}</p>`;
+    <p class="muted small" style="margin:0">${ok.length ? `確認後 ${ok.length} 件會送出到評審${slot}（${who}）。伺服器還會再驗證分數範圍、時間點與評語字數，沒通過的會標成「需要處理」。` : '沒有可以匯入的檔案。'}</p>`;
   if (!ok.length) { await dialog(html, [{ label: '關閉', value: true, primary: true }]); return; }
   const mode = await dialog(html.replace(/<p class="muted small"[^>]*>.*<\/p>$/s, '')
-    + `<p class="small" style="margin:.6em 0 0"><b>暫存</b>：只存起來給您看，不計入平均；看過、需要的話按「修改」，再按「送出」才算數。<br><b>直接送出</b>：馬上算成評審${d.aiSlot}（AI）的成績，計入平均。伺服器還會再驗證分數範圍、時間點與評語字數，沒通過的標成「需要處理」。</p>`,
+    + `<p class="small" style="margin:.6em 0 0"><b>暫存</b>：只存起來給您看，不計入平均；看過、需要的話按「修改」，再按「送出」才算數。<br><b>直接送出</b>：馬上算成評審${slot}（${who}）的成績，計入平均。伺服器還會再驗證分數範圍、時間點與評語字數，沒通過的標成「需要處理」。</p>`,
     [{ label: '取消', value: false }, { label: `直接送出 ${ok.length} 件`, value: 'submit' }, { label: `暫存 ${ok.length} 件（不計入平均）`, value: 'draft', primary: true }]);
   if (!mode) return;
   const result = [];
   for (const x of ok) {
     try {
-      const b = await call('adminAiLocalBegin', x.row.teamId, x.rerun, '外部 AI（匯入檔案）');
+      const b = await call('adminAiLocalBegin', x.row.teamId, x.rerun, `${who}（匯入檔案）`, source);
       const r = await call('adminAiLocalFinish', b.runId, { text: x.text, usage: {}, draft: mode === 'draft' });
       result.push(r.status === 'draft' ? `✓ ${x.code} 已暫存，合計 ${Object.values(r.result.items).reduce((s, v) => s + v, 0)}（尚未計入平均）`
         : r.status === 'done' ? `✓ ${x.code} 完成，總分 ${Object.values(r.result.items).reduce((s, v) => s + v, 0)}`
@@ -771,7 +827,7 @@ async function aiEditDraft(id) {
   const res = run.result || { items: {}, strengths: '', improvements: '' };
   const items = aiItemsOfTeam(run.teamId);
   const ok = await confirmBox(`<h2>修改暫存的 AI 評分</h2>
-    <p class="small muted" style="margin:0">修改後仍是暫存，不計入平均；按「送出」才算成評審${AI.data.aiSlot}（AI）的正式評分。修改內容會留在紀錄中。</p>
+    <p class="small muted" style="margin:0">修改後仍是暫存，不計入平均；按「送出」才算成評審${aiSlotOfRun(run)}（${aiWho(run.source)}）的正式評分。修改內容會留在紀錄中。</p>
     ${items.map(it => `<div class="field"><label for="ed-${it.id}">${esc(it.title)}（0～${it.max}）</label>
       <input id="ed-${it.id}" type="number" min="0" max="${it.max}" step="1" value="${res.items[it.id] ?? ''}" style="width:120px">
       <div class="small muted">${esc((res.reasons || {})[it.id] || '')}</div></div>`).join('')}
@@ -785,12 +841,12 @@ async function aiEditDraft(id) {
 }
 
 async function aiAdopt(ids) {
-  const rows = ids.map(id => AI.data.rows.find(r => r.run && r.run.id === id)).filter(Boolean);
+  const rows = ids.map(id => aiEntries().find(e => e.run && e.run.id === id)).filter(Boolean);
   if (!rows.length) return;
   const replace = rows.filter(r => r.score.status === 'submitted');
   if (!(await confirmBox(`<h2>送出 AI 評分</h2>
-    <p>${rows.length} 件：${rows.map(r => `${esc(r.code)}（${aiDraftTotal(r.run)} 分）`).join('、')}</p>
-    <p>送出後算成評審${AI.data.aiSlot}（AI）的正式成績，<b>計入平均</b>。${replace.length ? `其中 ${replace.map(r => esc(r.code)).join('、')} 已有 AI 評分，會被取代（舊分數留在更正歷程）。` : ''}</p>`, `送出 ${rows.length} 件`))) return;
+    <p>${rows.length} 件：${rows.map(r => `${esc(r.code)} ${aiWho(r.run.source)}（${aiDraftTotal(r.run)} 分）`).join('、')}</p>
+    <p>送出後算成${[...new Set(rows.map(r => `評審${aiSlotOfRun(r.run)}（${aiWho(r.run.source)}）`))].join('、')}的正式成績，<b>計入平均</b>。${replace.length ? `其中 ${replace.map(r => esc(r.code)).join('、')} 已有 AI 評分，會被取代（舊分數留在更正歷程）。` : ''}</p>`, `送出 ${rows.length} 件`))) return;
   const out = [];
   for (const r of rows) {
     try { const x = await call('adminAiAdopt', r.run.id); out.push(`✓ ${r.code} 已送出，總分 ${Object.values(x.result.items).reduce((s, v) => s + v, 0)}`); }
@@ -808,7 +864,7 @@ async function aiFix(id) {
   const items = aiItemsOfTeam(run.teamId);
   const ok = await confirmBox(`<h2>補分（AI 評分需要處理）</h2>
     <div class="notice warn">${run.problems.map(esc).join('<br>')}</div>
-    <p class="small muted" style="margin:0">空白的項目請補上分數；也可以修改 AI 的分數或評語。送出後算成評審${AI.data.aiSlot}的正式評分，補分理由與修改內容會留在紀錄中。</p>
+    <p class="small muted" style="margin:0">空白的項目請補上分數；也可以修改 AI 的分數或評語。送出後算成評審${aiSlotOfRun(run)}的正式評分，補分理由與修改內容會留在紀錄中。</p>
     ${items.map(it => `<div class="field"><label for="fx-${it.id}">${esc(it.title)}（0～${it.max}）${res.items[it.id] === null || res.items[it.id] === undefined ? ' <span class="chip warn">AI 無法判定</span>' : ''}</label>
       <input id="fx-${it.id}" type="number" min="0" max="${it.max}" step="1" value="${res.items[it.id] ?? ''}" style="width:120px"></div>`).join('')}
     <div class="field"><label for="fx-strengths">作品優點（${AI.data.minCommentChars}～${AI.data.maxCommentChars || 300} 字）</label><textarea id="fx-strengths" maxlength="${AI.data.maxCommentChars || 300}">${esc(res.strengths)}</textarea></div>
@@ -913,8 +969,12 @@ function viewSettings() {
         <div class="row">${[1, 3, 5].map(n => `<label class="check"><input type="radio" name="judgeCount" value="${n}" ${c.judgeCount === n ? 'checked' : ''} ${ro ? 'disabled' : ''}> ${n} 人</label>`).join('')}
           <label class="check"><input type="radio" name="judgeCount" value="0" ${c.judgeCount === 0 ? 'checked' : ''} ${ro ? 'disabled' : ''}> 只有 AI 評分（不需要老師評審）</label></div>
         ${ro ? '<span class="muted small">已經開始評分，不能修改。</span>' : '<span class="muted small">減少人數時，多出來的席位會被移除。選「只有 AI 評分」時會自動勾選「加入 AI 評審」，AI 分數就是成績。</span>'}</div>
-      <div class="field"><label class="check"><input type="checkbox" name="aiJudge" ${c.aiJudge ? 'checked' : ''} ${ro ? 'disabled' : ''}> 加入 AI 評審（多一席，分數匯入保存）</label>
-        <span class="muted small">AI 坐在最後一席（${c.judgeCount === 0 ? "只有 AI 評分時是評審1，分數一定計入平均" : `${c.judgeCount} 位老師時是評審${c.judgeCount + 1}`}），用外部 AI 評完後，由主辦人員在「AI 評分」分頁匯入評分檔。要不要把 AI 分數計入平均，到「結算與公布」頁勾選（預設計入）。${ro ? '已經開始評分，不能修改。' : ''}</span></div>
+      <div class="field"><label class="check"><input type="checkbox" name="aiJudge" ${c.aiJudge ? 'checked' : ''} ${ro ? 'disabled' : ''}> 加入 AI 評審 Gemini（多一席，分數匯入保存）</label>
+        <span class="muted small">AI 坐在最後一席（${c.judgeCount === 0 ? "只有 AI 評分時是評審1，分數一定計入平均" : `${c.judgeCount} 位老師時是評審${c.judgeCount + 1}`}），用Gemini 評完後，由主辦人員在「AI 評分」分頁匯入評分檔。要不要把 AI 分數計入平均，到「結算與公布」頁勾選（預設計入）。${ro ? '已經開始評分，不能修改。' : ''}</span></div>
+      <div class="field"><label class="check"><input type="checkbox" name="aiClaude" ${c.aiClaude ? 'checked' : ''} ${ro ? 'disabled' : ''}> 再加入 Claude 評審（和Gemini 各評一次、一起平均）</label>
+        <span class="muted small">要先勾選「加入 AI 評審 Gemini」。Claude 坐在Gemini 的下一席，分數在「AI 評分」分頁另外匯入。${ro ? '已經開始評分，不能修改。' : ''}</span></div>
+      <div class="field"><label class="check"><input type="checkbox" name="aiCodex" ${c.aiCodex ? 'checked' : ''} ${ro ? 'disabled' : ''}> 再加入 GPT Codex 評審（各評一次、一起平均）</label>
+        <span class="muted small">要先勾選「加入 AI 評審 Gemini」。GPT Codex 接在其他 AI 後面的一席，分數在「AI 評分」分頁另外匯入。${ro ? '已經開始評分，不能修改。' : ''}</span></div>
       <div class="field"><label>評語最少字數（優點、改進建議各自）</label><input type="number" name="minCommentChars" value="${c.minCommentChars}" min="0" max="200" ${ro ? 'disabled' : ''} style="width:120px"></div>
       <div class="field"><label>評語最多字數（優點、改進建議各自，30～2000）</label><input type="number" name="maxCommentChars" value="${c.maxCommentChars || 300}" min="30" max="2000" ${ro ? 'disabled' : ''} style="width:120px">
         <span class="muted small">評審與 AI 的評語超過這個字數會被擋下（AI 匯入檔超過會標成「需要處理」）。複製的 AI 提示詞也會帶入這個範圍。</span></div>
@@ -977,8 +1037,16 @@ main.addEventListener('click', async e => {
       break;
     }
     case 'ai-counted': {
-      const on = el.checked;
-      if (await busy(null, () => call('adminSetAiCounted', on))) { toast(on ? 'AI 分數已計入平均' : 'AI 分數改為只當參考，不計入平均'); render(); } else render();
+      const on = el.checked, src = el.dataset.source;
+      const who = ((S.board.competition.aiList || []).find(x => x.key === src) || {}).name || 'AI';
+      if (await busy(null, () => call('adminSetAiCounted', on, src))) { toast(on ? `${who} 分數已計入平均` : `${who} 分數改為只當參考，不計入平均`); await load(); }
+      render();
+      break;
+    }
+    case 'ai-combined': {
+      const on = el.value === '1';
+      if (await busy(null, () => call('adminSetAiCombined', on))) { toast(on ? 'AI 分數改為平均後算一位' : 'AI 分數改為各算一位'); await load(); }
+      render();
       break;
     }
     case 'tie-up': {
@@ -1027,11 +1095,11 @@ main.addEventListener('click', async e => {
     case 'copy-text':
       try { await navigator.clipboard.writeText(el.dataset.text); el.textContent = '已複製'; } catch (e) { toast('無法複製，請手動選取文字'); }
       break;
-    case 'ai-import': aiImportPick(); break;
+    case 'ai-import': aiImportPick(el.dataset.source || 'external'); break;
     case 'ai-copy-prompt': await aiCopyPrompt(el.dataset.code || '', el.dataset.cat || ''); break;
     case 'ai-edit': await aiEditDraft(id); break;
     case 'ai-adopt': await aiAdopt([id]); break;
-    case 'ai-adopt-all': await aiAdopt(AI.data.rows.filter(r => r.run && r.run.status === 'draft').map(r => r.run.id)); break;
+    case 'ai-adopt-all': await aiAdopt(aiEntries().filter(e => e.run && e.run.status === 'draft').map(e => e.run.id)); break;
     case 'ai-detail': await aiDetail(id); break;
     case 'ai-fix': await aiFix(id); break;
     case 'goto': setTab(el.dataset.tab); break;
@@ -1155,7 +1223,7 @@ main.addEventListener('submit', async e => {
   } else if (kind === 'settings') {
     const jc = f.querySelector('input[name=judgeCount]:checked');
     const input = { name: f.name.value, showStatusPage: f.showStatusPage.checked, showItemScores: f.showItemScores.checked };
-    if (beforeJudging()) Object.assign(input, { judgeCount: Number(jc.value), minCommentChars: Number(f.minCommentChars.value), maxCommentChars: Number(f.maxCommentChars.value), aiJudge: f.aiJudge.checked || Number(jc.value) === 0 });
+    if (beforeJudging()) Object.assign(input, { judgeCount: Number(jc.value), minCommentChars: Number(f.minCommentChars.value), maxCommentChars: Number(f.maxCommentChars.value), aiJudge: f.aiJudge.checked || Number(jc.value) === 0, aiClaude: f.aiClaude.checked && (f.aiJudge.checked || Number(jc.value) === 0), aiCodex: f.aiCodex.checked && (f.aiJudge.checked || Number(jc.value) === 0) });
     if (await busy(btn, () => call('adminUpdateCompetition', input))) { toast('已儲存設定'); await refresh(); }
   } else if (kind === 'password') {
     if (await busy(btn, () => call('changePassword', f.old.value, f.new.value))) { f.reset(); toast('密碼已修改'); }

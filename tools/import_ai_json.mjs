@@ -1,6 +1,6 @@
 // 匯入 AI 評分 JSON：node tools/import_ai_json.mjs [team01 team02 …｜--all] [選項]
 //
-// 用途：本系統不呼叫任何 AI：AI 評分在系統外用外部 AI 評完，存成檔案，
+// 用途：本系統不呼叫任何 AI：AI 評分在系統外用Gemini 評完，存成檔案，
 // 例如 AI評分結果/team01.json。這支程式把檔案送進評分系統，伺服器用和後台一樣的規則
 // 驗證（分數整數、不超過滿分、時間點在影片長度內、評語字數），通過就送出到 AI 評審席位。
 //
@@ -18,6 +18,8 @@
 //   --dir 資料夾      預設 AI評分結果
 //   --rerun           已經有 AI 評分的作品也重新匯入（新結果驗證通過才取代舊的，舊的留在更正歷程）
 //   --label 名稱      記在 AI 評分紀錄的「模型」欄位，預設「人工匯入」
+//   --claude          匯入到Claude 評審（第二個 AI；預設資料夾改為 AI評分結果/claude試評）
+//   --codex           匯入到 GPT Codex 評審（預設資料夾改為 AI評分結果/codex試評）
 //   --draft           只暫存（不計入平均），到後台「AI 評分」分頁看過再按「採用」
 //   --yes             不再詢問，直接寫入（演練時用）
 //   --api 網址        評分系統 API，預設讀 config.js
@@ -31,7 +33,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /* ───── 參數 ───── */
 const argv = process.argv.slice(2);
-const opt = { all: false, rerun: false, draft: false, yes: false, dir: 'AI評分結果', label: '人工匯入', api: '', teams: [], files: [] };
+const opt = { claude: false, codex: false, all: false, rerun: false, draft: false, yes: false, dir: 'AI評分結果', label: '人工匯入', api: '', teams: [], files: [] };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--all') opt.all = true;
@@ -43,6 +45,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--label') opt.label = argv[++i];
   else if (a === '--api') opt.api = argv[++i];
   else if (/^team\d{2}$/i.test(a)) opt.teams.push(a.toLowerCase());
+  else if (a === '--claude') { opt.claude = true; if (opt.dir === 'AI評分結果') opt.dir = 'AI評分結果/claude試評'; }
+  else if (a === '--codex') { opt.codex = true; if (opt.dir === 'AI評分結果') opt.dir = 'AI評分結果/codex試評'; }
   else { console.error('看不懂的參數：' + a + '\n用法：node tools/import_ai_json.mjs team01 team02 … 或 --all（見檔案開頭說明）'); process.exit(2); }
 }
 if (!opt.all && !opt.teams.length && !opt.files.length) { console.error('請指定組別（例如 team01）、--file 檔案或 --all'); process.exit(2); }
@@ -126,6 +130,12 @@ const me = await api('me');
 if (me.role !== 'admin') { console.error('這個帳號不是主辦人員'); process.exit(1); }
 
 const ov = await api('adminAiOverview');
+if (opt.claude && opt.codex) { console.error('--claude 和 --codex 一次只能用一個'); process.exit(1); }
+const source = opt.claude ? 'claude' : opt.codex ? 'codex' : 'external';
+if (source !== 'external') {
+  if (!ov[source + 'Slot']) { console.error(`這個競賽沒有開啟 ${source === 'claude' ? 'Claude' : 'GPT Codex'} 評審`); process.exit(1); }
+  ov.rows = ov.rows.map(r => ({ ...r, ...r[source] }));
+}
 if (!ov.enabled) { console.error('這個競賽沒有開啟 AI 評審'); process.exit(1); }
 if (!['judging', 'settling'].includes(ov.phase)) { console.error(`目前是「${ov.phaseLabel}」階段，只有評分或結算階段可以匯入 AI 評分`); process.exit(1); }
 
@@ -150,7 +160,7 @@ const summary = [];
 for (const { f, row } of todo) {
   let line;
   try {
-    const b = await api('adminAiLocalBegin', row.teamId, opt.rerun, opt.label);
+    const b = await api('adminAiLocalBegin', row.teamId, opt.rerun, opt.label, source);
     const res = await api('adminAiLocalFinish', b.runId, { text: f.text, usage: {}, draft: opt.draft });
     if (res.status === 'draft') line = `✓ 已暫存，合計 ${Object.values(res.result.items).reduce((s, x) => s + x, 0)}（尚未計入平均，到後台按「採用」）`;
     else if (res.status === 'done') line = `✓ 完成，總分 ${Object.values(res.result.items).reduce((s, x) => s + x, 0)}`;

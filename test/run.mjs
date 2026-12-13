@@ -522,12 +522,12 @@ console.log('P3 作品與影片版本');
 /* ═════════════ P4 評審評分 ═════════════ */
 
 /** 建立一個已經進入評分階段的競賽：team01、team02 進入評分，team03 沒有設定正式版本（不進入評分） */
-async function judgingSetup(judgeCount, { teams = 3, fail = ['team03'], aiJudge = false, creative = [] } = {}) {
+async function judgingSetup(judgeCount, { teams = 3, fail = ['team03'], aiJudge = false, aiClaude = false, aiCodex = false, creative = [] } = {}) {
   const sha = c => c.repeat(64);
   const e = (team, c) => ({ team, version: 1, source_filename: team + '_v1.mov', source_sha256: sha(c), source_size: 1, duration_sec: 300,
     check_ok: true, check_notes: '', playback_path: `videos/${team}_v1.mp4`, playback_size: 1 });
   const codes = Array.from({ length: teams }, (_, i) => 'team' + String(i + 1).padStart(2, '0'));
-  const ctx = await setup({ judgeCount, teams, aiJudge, creative }, { siteBaseUrl: 'https://example.test/', fetchJson: async () => ({ versions: codes.map((c, i) => e(c, 'abcdef'[i])) }) });
+  const ctx = await setup({ judgeCount, teams, aiJudge, aiClaude, aiCodex, creative }, { siteBaseUrl: 'https://example.test/', fetchJson: async () => ({ versions: codes.map((c, i) => e(c, 'abcdef'[i])) }) });
   const admin = (await ctx.call('login', 'admin01', 'admin-pass-01')).token;
   await ctx.call('adminSyncVideos', admin);
   for (const t of (await ctx.call('adminGetBoard', admin)).teams) {
@@ -905,7 +905,7 @@ console.log('P5 結算與公布');
   });
 }
 
-/* ═════════════ P7 AI 評審（外部 AI 評完後匯入評分檔；系統內不呼叫任何 AI） ═════════════ */
+/* ═════════════ P7 AI 評審（Gemini 評完後匯入評分檔；系統內不呼叫任何 AI） ═════════════ */
 console.log('P7 AI 評審（匯入）');
 const AI_OK = { strengths: '作品完整，操作展示清楚，說明有條理', improvements: '可以補充測試數據與對照組，並說明限制' };
 const aiReply = (scores, extra) => Object.assign({
@@ -941,11 +941,11 @@ const aiReply = (scores, extra) => Object.assign({
   await step('只有 AI 評分：開始評分、匯入 AI 分數後就收齊，可以結算，平均＝AI 總分', async () => {
     const x = await judgingSetup(0, { teams: 2, fail: [], aiJudge: true });
     assert.deepEqual(x.board.slots.map(s => [s.slot, s.isAi]), [[1, true]]);
-    await expectErrOf(x, /一定要計入平均/, 'adminSetAiCounted', x.admin, false);
+    await expectErrOf(x, /至少要有一個 AI 的分數計入平均/, 'adminSetAiCounted', x.admin, false);
     let r = await x.call('adminRanking', x.admin);
     assert.equal(r.judgeCount, 1);
     for (const [code, sc] of [['team01', [30, 20, 20, 8]], ['team02', [35, 20, 22, 9]]]) {
-      const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), false, '外部 AI（匯入檔案）');
+      const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), false, 'Gemini（匯入檔案）');
       await x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply(sc)), usage: {} });
     }
     r = await x.call('adminRanking', x.admin);
@@ -955,11 +955,169 @@ const aiReply = (scores, extra) => Object.assign({
     await x.call('adminSetPhase', x.admin, 'settling');
   });
 
+  await step('Claude 評審：要先開 AI 評審；取消 AI 評審時一起取消', async () => {
+    const pre = await setup({ judgeCount: 1, teams: 1, aiJudge: false });
+    const a = (await pre.call('login', 'admin01', 'admin-pass-01')).token;
+    await expectErrOf(pre, /要先勾選「加入 AI 評審」/, 'adminUpdateCompetition', a, { aiClaude: true });
+    let c = (await pre.call('adminUpdateCompetition', a, { aiJudge: true, aiClaude: true })).competition;
+    assert.deepEqual([c.aiClaude, c.seats, c.aiSlot, c.claudeSlot], [true, 3, 2, 3]);
+    c = (await pre.call('adminUpdateCompetition', a, { aiJudge: false })).competition;
+    assert.deepEqual([c.aiClaude, c.seats, c.claudeSlot], [false, 1, null]);
+  });
+
+  await step('Gemini＋Claude 各坐一席：兩份都送出才收齊，平均＝兩者平均，暫存互不影響', async () => {
+    const x = await judgingSetup(0, { teams: 2, fail: [], aiJudge: true, aiClaude: true });
+    assert.deepEqual(x.board.slots.map(s => [s.slot, s.isAi, s.name]), [[1, true, 'Gemini 評審'], [2, true, 'Claude 評審']]);
+    const imp = async (code, sc, source, o = {}) => {
+      const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), !!o.rerun, '', source);
+      return x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply(sc)), usage: {}, draft: !!o.draft });
+    };
+    const rowOf = async code => (await x.call('adminAiOverview', x.admin)).rows.find(r => r.code === code);
+    assert.equal((await imp('team01', [30, 20, 20, 8], 'external')).source, 'external');
+    let r = await x.call('adminRanking', x.admin);
+    assert.equal(r.judgeCount, 2);
+    assert.equal(r.incomplete.length, 2, '只有一份還沒收齊');
+    const draft = await imp('team01', [34, 20, 20, 8], 'claude', { draft: true });
+    assert.deepEqual([draft.status, draft.source, draft.model], ['draft', 'claude', 'Claude']);
+    let row = await rowOf('team01');
+    assert.deepEqual([row.score.total, row.run.status, row.claude.score.status, row.claude.run.status], [78, 'done', 'none', 'draft']);
+    await x.call('adminAiAdopt', x.admin, draft.id);
+    await imp('team02', [35, 20, 22, 9], 'external');
+    await imp('team02', [31, 20, 22, 9], 'claude');
+    r = await x.call('adminRanking', x.admin);
+    const rows = r.categories.flatMap(cat => cat.rows);
+    assert.deepEqual(rows.map(y => [y.code, y.average]).sort(), [['team01', 80], ['team02', 84]]);
+    await expectErrOf(x, /已經有 AI 評分/, 'adminAiLocalBegin', x.admin, x.team('team01'), false, '', 'claude');
+    await imp('team01', [36, 20, 20, 8], 'claude', { rerun: true });
+    row = await rowOf('team01');
+    assert.deepEqual([row.score.total, row.claude.score.total], [78, 84], '重評 Claude 不影響Gemini');
+    const csv = JSON.stringify(await x.call('adminExportCsv', x.admin));
+    assert.ok(csv.includes('評審2總分'));
+    await x.call('adminSetPhase', x.admin, 'settling');
+  });
+
+  await step('沒開 Claude 評審時不能匯入 Claude 分數', async () => {
+    const x = await judgingSetup(0, { teams: 1, fail: [], aiJudge: true });
+    await expectErrOf(x, /沒有開啟 Claude 評審/, 'adminAiLocalBegin', x.admin, x.team('team01'), false, '', 'claude');
+    assert.equal((await x.call('adminAiOverview', x.admin)).rows[0].claude, null);
+  });
+
+  await step('GPT Codex 評審：三個 AI 各坐一席，三份都送出才收齊；只開 Codex 時坐 N＋2', async () => {
+    const pre = await setup({ judgeCount: 1, teams: 1, aiJudge: false });
+    const a = (await pre.call('login', 'admin01', 'admin-pass-01')).token;
+    await expectErrOf(pre, /要先勾選「加入 AI 評審」/, 'adminUpdateCompetition', a, { aiCodex: true });
+    let c = (await pre.call('adminUpdateCompetition', a, { aiJudge: true, aiCodex: true })).competition;
+    assert.deepEqual([c.seats, c.codexSlot, c.claudeSlot], [3, 3, null]);
+    c = (await pre.call('adminUpdateCompetition', a, { aiJudge: false })).competition;
+    assert.deepEqual([c.aiCodex, c.seats], [false, 1]);
+
+    const x = await judgingSetup(0, { teams: 2, fail: [], aiJudge: true, aiClaude: true, aiCodex: true });
+    assert.deepEqual(x.board.slots.map(s => [s.slot, s.name]), [[1, 'Gemini 評審'], [2, 'Claude 評審'], [3, 'GPT Codex 評審']]);
+    const imp = async (code, sc, source) => {
+      const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), false, '', source);
+      return x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply(sc)), usage: {} });
+    };
+    await imp('team01', [30, 20, 20, 8], 'external');
+    await imp('team01', [32, 20, 20, 8], 'claude');
+    let r = await x.call('adminRanking', x.admin);
+    assert.equal(r.judgeCount, 3);
+    assert.equal(r.incomplete.length, 2, '缺 Codex 不算收齊');
+    const run = await imp('team01', [37, 20, 20, 8], 'codex');
+    assert.deepEqual([run.source, run.model], ['codex', 'GPT Codex']);
+    const row = (await x.call('adminAiOverview', x.admin)).rows.find(y => y.code === 'team01');
+    assert.deepEqual([row.score.total, row.claude.score.total, row.codex.score.total], [78, 80, 85]);
+    r = await x.call('adminRanking', x.admin);
+    assert.deepEqual(r.categories.flatMap(cat => cat.rows).map(y => [y.code, y.average]), [['team01', 81]]);
+  });
+
+  await step('三個 AI 各自勾選要不要計入：排除中間的 Claude 後，平均、CSV、公開結果都只算勾選的', async () => {
+    const x = await judgingSetup(0, { teams: 1, fail: [], aiJudge: true, aiClaude: true, aiCodex: true });
+    const imp = async (sc, source) => {
+      const b = await x.call('adminAiLocalBegin', x.admin, x.team('team01'), false, '', source);
+      return x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply(sc)), usage: {} });
+    };
+    await imp([30, 20, 20, 8], 'external');   // 78
+    await imp([37, 20, 20, 8], 'codex');      // 85
+    const set = await x.call('adminSetAiCounted', x.admin, false, 'claude');
+    assert.deepEqual(set.aiList.map(a => [a.key, a.counted]), [['external', true], ['claude', false], ['codex', true]]);
+    let r = await x.call('adminRanking', x.admin);
+    assert.deepEqual([r.judgeCount, r.slots, r.ready], [2, [1, 3], true], 'Claude 沒交也算收齊');
+    assert.equal(r.categories[0].rows[0].average, 81.5);
+    const prog = await x.call('adminListScores', x.admin);
+    assert.deepEqual([prog.needed, prog.completeWorks], [2, 1]);
+    await imp([32, 20, 20, 8], 'claude');     // 80，只當參考
+    r = await x.call('adminRanking', x.admin);
+    assert.deepEqual([r.categories[0].rows[0].average, r.categories[0].rows[0].claudeTotal], [81.5, 80]);
+    const csv = (await x.call('adminExportCsv', x.admin)).csv;
+    assert.match(csv, /評審1總分,評審1姓名,評審3總分,評審3姓名,總分合計,平均,同分處理,Claude總分（參考，未計入平均）/);
+    await x.call('adminSetAiCounted', x.admin, false, 'external');
+    await expectErrOf(x, /至少要有一個 AI/, 'adminSetAiCounted', x.admin, false, 'codex');
+    await x.call('adminSetAiCounted', x.admin, true, 'external');
+    await x.call('adminSetPhase', x.admin, 'settling');
+    await x.call('adminPublish', x.admin);
+    const pub = await x.call('publicResults');
+    assert.deepEqual([pub.judgeCount, pub.teams[0].judges.map(j => [j.slot, j.total])], [2, [[1, 78], [2, 85]]], '公開的評審編號不留空號');
+  });
+
+  await step('3 位老師＋3 個 AI：六個席位收齊六份才算完成，平均＝六份平均，公開結果六位都列出', async () => {
+    const x = await judgingSetup(3, { teams: 1, fail: [], aiJudge: true, aiClaude: true, aiCodex: true });
+    assert.deepEqual(x.board.slots.map(s => [s.slot, s.isAi]), [[1, false], [2, false], [3, false], [4, true], [5, true], [6, true]]);
+    for (const [source, sc] of [['external', [30, 20, 20, 8]], ['claude', [32, 20, 20, 8]], ['codex', [37, 20, 20, 8]]]) {   // 78、80、85
+      const b = await x.call('adminAiLocalBegin', x.admin, x.team('team01'), false, '', source);
+      await x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply(sc)), usage: {} });
+    }
+    const listed = await x.call('adminListScores', x.admin);
+    assert.deepEqual([listed.needed, listed.completeWorks], [6, 0], '老師還沒評不算收齊');
+    for (const [i, sc] of [[30, 20, 20, 8], [28, 20, 20, 8], [34, 20, 20, 8]].entries()) {   // 78、76、82
+      await x.call('judgeSubmit', x.judges['j' + (i + 1)], x.team('team01'), { items: Object.fromEntries(x.ids.map((id, k) => [id, sc[k]])), strengths: '功能完整、說明清楚扎實', improvements: '建議補充測試數據與比較' });
+    }
+    const r = await x.call('adminRanking', x.admin);
+    assert.deepEqual([r.judgeCount, r.ready], [6, true]);
+    assert.equal(r.categories[0].rows[0].sum, 78 + 80 + 85 + 78 + 76 + 82);
+    await x.call('adminSetPhase', x.admin, 'settling');
+    await x.call('adminPublish', x.admin);
+    assert.equal((await x.call('publicResults')).teams[0].judges.length, 6);
+  });
+
+  await step('AI 合併平均：3 位老師＋3 個 AI 的平均＝（老師三份＋AI 平均）÷ 4；公開結果 AI 併成一位', async () => {
+    const x = await judgingSetup(3, { teams: 2, fail: [], aiJudge: true, aiClaude: true, aiCodex: true });
+    for (const code of ['team01', 'team02']) {
+      for (const [source, sc] of [['external', [30, 20, 20, 8]], ['claude', [32, 20, 20, 8]], ['codex', [37, 20, 20, 8]]]) {   // 78、80、85 → 81
+        const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), false, '', source);
+        await x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply(sc)), usage: {} });
+      }
+      for (const [i, sc] of [[30, 20, 20, 8], [28, 20, 20, 8], [34, 20, 20, 8]].entries()) {   // 78、76、82
+        await x.call('judgeSubmit', x.judges['j' + (i + 1)], x.team(code), { items: Object.fromEntries(x.ids.map((id, k) => [id, sc[k]])), strengths: '功能完整、說明清楚扎實', improvements: '建議補充測試數據與比較' });
+      }
+    }
+    await x.call('adminSetAiCombined', x.admin, true);
+    let r = await x.call('adminRanking', x.admin);
+    const row = r.categories[0].rows[0];
+    assert.deepEqual([r.units, r.judgeCount, row.aiMean, row.sum, row.average], [4, 6, 81, 317, 79.25]);
+    assert.equal(r.pendingTies, 1, '兩組分數相同要處理同分');
+    assert.deepEqual(row.shown.map(j => [j.slot, j.total]), [[1, 78], [2, 76], [3, 82], [4, 81]]);
+    assert.match((await x.call('adminExportCsv', x.admin)).csv, /AI平均（算一位）,總分合計,平均/);
+    await x.call('adminSetAiCounted', x.admin, false, 'codex');   // 兩個平均：(78+80)/2＝79
+    r = await x.call('adminRanking', x.admin);
+    assert.deepEqual([r.categories[0].rows[0].aiMean, r.categories[0].rows[0].average], [79, 78.75]);
+    await x.call('adminSetPhase', x.admin, 'settling');
+    await x.call('adminDecideTie', x.admin, r.ties[0].teamIds, 'tied', '分數完全相同');
+    await x.call('adminPublish', x.admin);
+    const pub = await x.call('publicResults');
+    assert.deepEqual([pub.judgeCount, pub.teams[0].judges.length, pub.teams[0].average], [4, 4, 78.75]);
+    await expectErrOf(x, /撤回公布/, 'adminSetAiCombined', x.admin, false);
+  });
+
+  await step('沒開 GPT Codex 評審時不能匯入它的分數', async () => {
+    const x = await judgingSetup(0, { teams: 1, fail: [], aiJudge: true });
+    await expectErrOf(x, /沒有開啟 GPT Codex 評審/, 'adminAiLocalBegin', x.admin, x.team('team01'), false, '', 'codex');
+  });
+
   const { db, call, expectErr, admin, judges, team, ids, items, board } = await judgingSetup(3, { aiJudge: true });
   const aiSeat = board.slots.find(s => s.slot === 4);
-  /** 模擬後台匯入：建立紀錄 → 送回外部 AI 的回應（物件或字串）。error＝送回失敗原因 */
+  /** 模擬後台匯入：建立紀錄 → 送回Gemini 的回應（物件或字串）。error＝送回失敗原因 */
   const importAi = async (teamId, reply, o = {}) => {
-    const b = await call('adminAiLocalBegin', admin, teamId, !!o.rerun, o.label || '外部 AI（匯入檔案）');
+    const b = await call('adminAiLocalBegin', admin, teamId, !!o.rerun, o.label || 'Gemini（匯入檔案）');
     return call('adminAiLocalFinish', admin, b.runId, { text: typeof reply === 'string' ? reply : JSON.stringify(reply), usage: o.usage || {}, draft: !!o.draft, error: o.error, raw: o.raw });
   };
   const aiScore = async code => (await call('adminAiOverview', admin)).rows.find(x => x.code === code).score;
@@ -1130,7 +1288,7 @@ const aiReply = (scores, extra) => Object.assign({
     await x.call('adminSetPhase', x.admin, 'settling');
     // AI 分數照樣匯入保存（只是不計入）
     for (const code of ['team01', 'team02']) {
-      const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), false, '外部 AI');
+      const b = await x.call('adminAiLocalBegin', x.admin, x.team(code), false, 'Gemini');
       await x.call('adminAiLocalFinish', x.admin, b.runId, { text: JSON.stringify(aiReply([30, 20, 18, 8])) });
     }
     let r = await x.call('adminRanking', x.admin);
@@ -1160,7 +1318,7 @@ const aiReply = (scores, extra) => Object.assign({
   await step('匯出 CSV 標示 AI；公開結果只顯示評審1～4，看不出哪一位是 AI', async () => {
     const csv = (await call('adminExportCsv', admin)).csv;
     assert.match(csv.split('\r\n')[0], /評審4總分,評審4姓名/);
-    assert.match(csv, /AI 評審/);
+    assert.match(csv, /Gemini 評審/);
     await call('adminPublish', admin);
     const pub = await call('publicResults');
     assert.equal(pub.judgeCount, 4);
@@ -1197,7 +1355,7 @@ console.log('AI 評分檔：單組與合併檔');
     const d2 = splitAiJson({ teams: [{ team: 'team08', ...one }] }, 'm.json');
     assert.deepEqual(d2.entries.map(e => e.code), ['team08']);
   });
-  await step('依組別分類的合併檔（外部 AI 常見輸出）：{專題組:[{team,result:{items…}}], 創意組:[…]}', async () => {
+  await step('依組別分類的合併檔（Gemini 常見輸出）：{專題組:[{team,result:{items…}}], 創意組:[…]}', async () => {
     const e = (team, extra) => ({ team, category: '專題組', title: 'x', video: 'v', total: 3, result: { ...one, ...(extra || {}) } });
     const r = splitAiJson({ generated_at: '2026-11-22', rubrics: {}, 專題組: [e('team01'), e('team02')], 創意組: [e('team04')] }, '全部.json');
     assert.deepEqual(r.problems, []);

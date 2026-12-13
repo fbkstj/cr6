@@ -40,10 +40,46 @@ const str = (v, max) => String(v === null || v === undefined ? '' : v).slice(0, 
 const numOrNull = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
 /** 總評分份數 M ＝ 老師評審人數 N ＋（AI 評審開啟 ? 1 : 0）；AI 坐席位 N＋1（開發計畫書第 14 節） */
-const aiCounted = c => !!c.ai_judge && c.ai_counted !== false;                 // AI 分數是否計入平均（結算頁可勾選）
-const seatCount = c => c.judge_count + (aiCounted(c) ? 1 : 0);                 // 計入平均的總份數（排名、收齊、公布用）
-const allSeats = c => c.judge_count + (c.ai_judge ? 1 : 0);                    // 全部席位（含不計入的 AI；評分進度表用）
+/* AI 評審：Gemini 一定是第一個（ai_judge），其他是可另外開啟的；席位依這個順序接在老師後面 */
+const EXTRA_AIS = [{ key: 'claude', col: 'ai_claude', name: 'Claude', prefix: 'ai2-' }, { key: 'codex', col: 'ai_codex', name: 'GPT Codex', prefix: 'ai3-' }];
+const aiName = source => (EXTRA_AIS.find(x => x.key === source) || { name: 'Gemini' }).name;
+const aiSources = c => (c.ai_judge ? ['external', ...EXTRA_AIS.filter(x => c[x.col]).map(x => x.key)] : []);
+const aiSeats = c => aiSources(c).length;
+const spaced = n => (/^[A-Za-z]/.test(n) ? ' ' + n : n);   // 中文後面接英文名稱時留一個空格
+const sourceOf = r => (EXTRA_AIS.some(x => x.key === r.source) ? r.source : 'external');
+/* 每個 AI 的分數要不要計入平均，各自決定（結算頁勾選）；不計入的分數照樣保存，只當參考 */
+const COUNT_COL = { external: 'ai_counted', claude: 'claude_counted', codex: 'codex_counted' };
+const counts = (c, source) => c[COUNT_COL[source]] !== false;
+const aiCounted = c => aiSources(c).some(s => counts(c, s));          // 有任何一個 AI 計入
+const countedSlots = c => [...Array.from({ length: c.judge_count }, (_, i) => i + 1),
+  ...aiSources(c).filter(s => counts(c, s)).map(s => slotOfSource(c, s))];   // 同 SQL counted_slots（編號可能不連續）
+const seatCount = c => countedSlots(c).length;                        // 要收齊的總份數
+const round2 = n => Math.round(n * 100) / 100;
+/* AI 合併平均（ai_combined）：勾選的 AI 先平均成一份，和一位老師一樣重；否則每個 AI 各算一位評審 */
+const combinedAis = c => (c.ai_combined ? countedSlots(c).filter(n => n > c.judge_count) : []);
+const unitCount = c => (combinedAis(c).length ? c.judge_count + 1 : seatCount(c));   // 平均時的分母
+/** 公開結果、成績表用的評審列：編號 1..n 不留空號；合併時把 AI 併成最後一位（不標示是 AI） */
+function shownJudges(c, subs, slots) {
+  const ai = combinedAis(c);
+  const one = (s, i) => ({ slot: i + 1, total: s.total, items: s.items || {}, strengths: s.strengths, improvements: s.improvements });
+  if (!ai.length) return subs.map(s => ({ ...one(s, 0), slot: slots.indexOf(s.slot_no) + 1 }));
+  const teachers = subs.filter(s => !ai.includes(s.slot_no)), mine = subs.filter(s => ai.includes(s.slot_no));
+  const rows = teachers.map(one);
+  if (mine.length === ai.length) {
+    const ids = [...new Set(mine.flatMap(s => Object.keys(s.items || {})))];
+    const mean = list => round2(list.reduce((a, b) => a + (b || 0), 0) / list.length);
+    const text = key => mine.map(s => s[key]).filter(Boolean).join('；');
+    rows.push({ slot: c.judge_count + 1, total: mean(mine.map(s => s.total)), items: Object.fromEntries(ids.map(id => [id, mean(mine.map(s => (s.items || {})[id]))])),
+      strengths: text('strengths'), improvements: text('improvements') });
+  }
+  return rows;
+}
+const allSeats = c => c.judge_count + aiSeats(c);                    // 全部席位（含不計入的 AI；評分進度表用）
 const aiSlotOf = c => (c.ai_judge ? c.judge_count + 1 : null);
+const slotOfSource = (c, source) => { const i = aiSources(c).indexOf(source); return i < 0 ? null : c.judge_count + 1 + i; };
+const claudeSlotOf = c => slotOfSource(c, 'claude');
+const codexSlotOf = c => slotOfSource(c, 'codex');
+const aiList = c => aiSources(c).map(key => ({ key, name: aiName(key), slot: slotOfSource(c, key), counted: counts(c, key) }));
 
 export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = '', fetchJson = defaultFetchJson }) {
   if (!secret || secret.length < 32) throw new Error('TOKEN_SECRET 沒有設定或太短（至少 32 個字元）');
@@ -277,7 +313,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
   function competitionFull(c) {
     return {
       id: c.id, name: c.name, phase: c.phase, phaseLabel: PHASE_LABEL[c.phase], judgeCount: c.judge_count,
-      aiJudge: !!c.ai_judge, aiCounted: aiCounted(c), seats: seatCount(c), aiSlot: aiSlotOf(c),
+      aiJudge: !!c.ai_judge, aiClaude: !!claudeSlotOf(c), aiCodex: !!codexSlotOf(c), codexSlot: codexSlotOf(c), aiList: aiList(c), aiCounted: aiCounted(c), aiCombined: !!c.ai_combined, seats: seatCount(c), aiSlot: aiSlotOf(c), claudeSlot: claudeSlotOf(c),
       showStatusPage: !!c.show_status_page, showItemScores: !!c.show_item_scores, minCommentChars: c.min_comment_chars, maxCommentChars: c.max_comment_chars || 300,
     };
   }
@@ -297,19 +333,36 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     return { id: r.id, category: category || 'project', categoryLabel: CATEGORY_LABEL[category || 'project'], locked: !!r.locked, items, total: items.reduce((s, i) => s + i.max, 0) };
   }
 
-  /** 結算時決定 AI 分數要不要計入平均（AI 分數照樣匯入保存）。公布後要先撤回才能改 */
-  async function adminSetAiCounted(token, counted) {
+  /** 結算時決定各 AI 的分數要不要計入平均（分數照樣匯入保存）。source 省略＝全部 AI 一起改；公布後要先撤回才能改 */
+  async function adminSetAiCounted(token, counted, source) {
     const acc = await auth(token, 'admin');
     const c = await compOf(acc);
     if (!c.ai_judge) fail('這個競賽沒有開啟 AI 評審');
     if (c.phase === 'published') fail('已經公布，要修改請先撤回公布');
     counted = !!counted;
-    if (!counted && c.judge_count === 0) fail('只有 AI 評分時，AI 分數一定要計入平均');
-    if (counted !== aiCounted(c)) {
-      await db.updateCompetition(c.id, { ai_counted: counted });
-      await log(acc, 'set_ai_counted', counted ? '計入平均' : '不計入平均', { counted });
+    if (source && !aiSources(c).includes(source)) fail('這個競賽沒有開啟' + spaced(aiName(source)) + ' 評審');
+    const patch = {};
+    for (const s of source ? [source] : aiSources(c)) if (counts(c, s) !== counted) patch[COUNT_COL[s]] = counted;
+    if (!countedSlots({ ...c, ...patch }).length) fail('只有 AI 評分時，至少要有一個 AI 的分數計入平均');
+    if (Object.keys(patch).length) {
+      await db.updateCompetition(c.id, patch);
+      await log(acc, 'set_ai_counted', (source ? aiName(source) + '：' : '') + (counted ? '計入平均' : '不計入平均'), { counted, source: source || 'all' });
     }
-    return { aiCounted: counted };
+    return { aiCounted: aiCounted({ ...c, ...patch }), aiList: aiList({ ...c, ...patch }) };
+  }
+
+  /** AI 分數的算法：false＝每個 AI 各算一位評審；true＝勾選的 AI 先平均，合起來算一位。公布後要先撤回才能改 */
+  async function adminSetAiCombined(token, combined) {
+    const acc = await auth(token, 'admin');
+    const c = await compOf(acc);
+    if (!c.ai_judge) fail('這個競賽沒有開啟 AI 評審');
+    if (c.phase === 'published') fail('已經公布，要修改請先撤回公布');
+    combined = !!combined;
+    if (combined !== !!c.ai_combined) {
+      await db.updateCompetition(c.id, { ai_combined: combined });
+      await log(acc, 'set_ai_combined', combined ? 'AI 平均後算一位' : 'AI 各算一位', { combined });
+    }
+    return { aiCombined: combined };
   }
 
   async function adminUpdateCompetition(token, input) {
@@ -331,10 +384,22 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
       needBeforeJudging(c, (input.aiJudge ? '加入' : '取消') + ' AI 評審');
       patch.ai_judge = !!input.aiJudge;
     }
+    for (const x of EXTRA_AIS) {
+      const key = x.key === 'claude' ? 'aiClaude' : 'aiCodex';
+      if (input[key] !== undefined && !!input[key] !== !!c[x.col]) {
+        needBeforeJudging(c, (input[key] ? '加入' : '取消') + spaced(x.name) + ' 評審');
+        patch[x.col] = !!input[key];
+      }
+      // 是另外的 AI 評審，要先有 AI 評審（同 SQL 的 check）；取消 AI 評審時一起取消
+      if (!(patch.ai_judge ?? !!c.ai_judge) && (patch[x.col] ?? !!c[x.col])) {
+        if (patch[x.col] === true) fail('要先勾選「加入 AI 評審」，才能加入' + spaced(x.name) + ' 評審');
+        patch[x.col] = false;
+      }
+    }
     // 只有 AI 評分（老師 0 人）：一定要有 AI 評審，而且 AI 分數計入平均（同 SQL competitions_ai_only_check）
     const finalCount = patch.judge_count ?? c.judge_count, finalAi = patch.ai_judge ?? !!c.ai_judge;
     if (finalCount === 0 && !finalAi) fail('只有 AI 評分（老師評審 0 人）時，要勾選「加入 AI 評審」');
-    if (finalCount === 0 && c.ai_counted === false) patch.ai_counted = true;
+    if (finalCount === 0 && !countedSlots({ ...c, ...patch }).length) patch.ai_counted = true;
     if (input.showStatusPage !== undefined) patch.show_status_page = !!input.showStatusPage;
     if (input.showItemScores !== undefined) patch.show_item_scores = !!input.showItemScores;
     if (input.minCommentChars !== undefined) {
@@ -691,10 +756,10 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const [teams, locks, scores, slots, accounts, runs] = await Promise.all([
       db.listTeams(c.id), db.listLocks(c.id), db.listScores(c.id), db.listJudgeSlots(c.id), db.listAccounts(c.id), c.ai_judge ? db.listAiRuns(c.id) : []]);
     const name = id => (accounts.find(a => a.id === id) || {}).display_name || '';
-    const M = allSeats(c), need = seatCount(c);
+    const M = allSeats(c), counted = countedSlots(c), need = counted.length;
     // AI 的「暫存」分數：只給後台先看，不計入平均、不算收齊
-    const draftOf = teamId => {
-      const latest = runs.filter(r => r.team_id === teamId).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
+    const draftOf = (teamId, source) => {
+      const latest = runs.filter(r => r.team_id === teamId && sourceOf(r) === source).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
       return latest && latest.status === 'draft' && latest.result ? { runId: latest.id, total: Object.values(latest.result.items).reduce((x, y) => x + (y || 0), 0) } : null;
     };
     const rows = locks.map(l => {
@@ -705,14 +770,16 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
         cells.push(s ? { slot: n, scoreId: s.id, status: s.status, label: SCORE_LABEL[s.status], total: s.status === 'submitted' ? s.total : null, judge: name(s.account_id) }
           : { slot: n, scoreId: null, status: 'none', label: SCORE_LABEL.none, total: null, judge: '' });
       }
-      const ai = aiSlotOf(c);
-      if (ai && ai <= M) cells[ai - 1].draft = draftOf(t.id);
-      const submitted = cells.filter(x => x.status === 'submitted' && x.slot <= need).length;   // 不計入的 AI 不算收齊
+      aiSources(c).forEach(source => {
+        const ai = slotOfSource(c, source);
+        if (ai && ai <= M) cells[ai - 1].draft = draftOf(t.id, source);
+      });
+      const submitted = cells.filter(x => x.status === 'submitted' && counted.includes(x.slot)).length;   // 不計入的 AI 不算收齊
       return { teamId: t.id, code: t.code, name: t.name, workTitle: t.work_title, category: catOf(t), categoryLabel: CATEGORY_LABEL[catOf(t)], cells, submitted, complete: submitted === need };
     }).sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) || a.code.localeCompare(b.code));
     const judges = Array.from({ length: M }, (_, i) => {
       const s = slots.find(x => x.slot_no === i + 1);
-      return { slot: i + 1, name: s ? name(s.account_id) : '', isAi: i + 1 === aiSlotOf(c), done: rows.filter(r => r.cells[i].status === 'submitted').length };
+      return { slot: i + 1, name: s ? name(s.account_id) : '', isAi: i + 1 > c.judge_count, done: rows.filter(r => r.cells[i].status === 'submitted').length };
     });
     return { phase: c.phase, judgeCount: M, needed: need, aiCounted: aiCounted(c), aiSlot: aiSlotOf(c), rows, judges, completeWorks: rows.filter(r => r.complete).length, totalWorks: rows.length };
   }
@@ -757,8 +824,8 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
    */
   async function computeRanking(c, category) {
     category = category || 'project';
-    const N = seatCount(c);   // 老師 N 人＋AI（開啟且勾選計入時）
-    const refAi = !!c.ai_judge && !aiCounted(c);
+    const slots = countedSlots(c), N = slots.length;   // 老師＋有勾選計入的 AI
+    const refAis = aiList(c).filter(x => !x.counted);   // 不計入的 AI 只當參考顯示
     const [teams, allLocks, scores, accounts, decisions, versions] = await Promise.all([
       db.listTeams(c.id), db.listLocks(c.id), db.listScores(c.id), db.listAccounts(c.id), db.listTieDecisions(c.id), db.listVersions(c.id)]);
     const locks = allLocks.filter(l => catOf(teams.find(x => x.id === l.team_id)) === category);   // 只排這一組的作品
@@ -766,24 +833,30 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const rows = locks.map(l => {
       const t = teams.find(x => x.id === l.team_id);
       const v = versions.find(x => x.id === l.version_id) || {};
-      const subs = scores.filter(s => s.team_id === t.id && s.status === 'submitted' && s.slot_no <= N).sort((a, b) => a.slot_no - b.slot_no);
-      const sum = subs.reduce((s, x) => s + x.total, 0);
+      const subs = scores.filter(s => s.team_id === t.id && s.status === 'submitted' && slots.includes(s.slot_no)).sort((a, b) => a.slot_no - b.slot_no);
+      // w＝合併平均的 AI 個數（沒合併＝1）；key 是整數，名次和同分都比它
+      const ai = combinedAis(c), w = ai.length || 1;
+      const key = subs.reduce((s, x) => s + (ai.length && !ai.includes(x.slot_no) ? w * x.total : x.total), 0);
+      const mine = subs.filter(x => ai.includes(x.slot_no));
       return {
         teamId: t.id, code: t.code, name: t.name, workTitle: t.work_title, versionNo: v.version_no, category,
-        complete: subs.length === N, submitted: subs.length, sum: subs.length === N ? sum : null,
-        average: subs.length === N ? sum / N : null,
+        complete: subs.length === N, submitted: subs.length, key, sum: subs.length === N ? round2(key / w) : null,
+        average: subs.length === N ? key / (w * unitCount(c)) : null,
+        aiMean: ai.length && mine.length === ai.length ? round2(mine.reduce((s, x) => s + x.total, 0) / mine.length) : null,
+        shown: shownJudges(c, subs, slots),
         judges: subs.map(s => ({ slot: s.slot_no, judge: name(s.account_id), total: s.total, items: s.items || {}, strengths: s.strengths, improvements: s.improvements })),
-        aiTotal: refAi ? ((scores.find(s => s.team_id === t.id && s.slot_no === aiSlotOf(c) && s.status === 'submitted') || {}).total ?? null) : null,   // AI 不計入平均時，只當參考顯示
+        ...Object.fromEntries(refAis.map(x => [x.key === 'external' ? 'aiTotal' : x.key + 'Total',
+          (scores.find(s => s.team_id === t.id && s.slot_no === x.slot && s.status === 'submitted') || {}).total ?? null])),
         rank: null, tied: false,
       };
     });
-    const done = rows.filter(r => r.complete).sort((a, b) => b.sum - a.sum || a.code.localeCompare(b.code));
+    const done = rows.filter(r => r.complete).sort((a, b) => b.key - a.key || a.code.localeCompare(b.code));
     const incomplete = rows.filter(r => !r.complete).sort((a, b) => a.code.localeCompare(b.code));
     const ties = [];
     let i = 0;
     while (i < done.length) {
       let k = i;
-      while (k + 1 < done.length && done[k + 1].sum === done[i].sum) k++;
+      while (k + 1 < done.length && done[k + 1].key === done[i].key) k++;
       const group = done.slice(i, k + 1);
       const start = i + 1;
       if (group.length === 1) {
@@ -808,7 +881,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
       i = k + 1;
     }
     const pendingTies = ties.filter(t => !t.decision).length;
-    return { category, categoryLabel: CATEGORY_LABEL[category], judgeCount: N, aiSlot: aiSlotOf(c), aiEnabled: !!c.ai_judge, aiCounted: aiCounted(c), rows: done, incomplete, ties, pendingTies,
+    return { category, categoryLabel: CATEGORY_LABEL[category], judgeCount: N, units: unitCount(c), aiCombined: !!combinedAis(c).length, slots, refAis, aiSlot: aiSlotOf(c), aiEnabled: !!c.ai_judge, aiCounted: aiCounted(c), rows: done, incomplete, ties, pendingTies,
       ready: !incomplete.length && !pendingTies && done.length > 0 };
   }
 
@@ -823,7 +896,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     }
     const used = cats.filter(x => !x.empty);
     return {
-      judgeCount: seatCount(c), aiSlot: aiSlotOf(c), aiEnabled: !!c.ai_judge, aiCounted: aiCounted(c), categories: cats,
+      judgeCount: seatCount(c), units: unitCount(c), aiCombined: !!combinedAis(c).length, slots: countedSlots(c), refAis: aiList(c).filter(x => !x.counted), aiSlot: aiSlotOf(c), aiEnabled: !!c.ai_judge, aiCounted: aiCounted(c), categories: cats,
       rows: used.flatMap(x => x.rows), items: cats[0].items,   // 兩組合在一起的清單（名次是各組自己的），相容用；畫面請用 categories
       incomplete: used.flatMap(x => x.incomplete), pendingTies: used.reduce((n, x) => n + x.pendingTies, 0),
       ties: used.flatMap(x => x.ties.map(t => Object.assign({ category: x.category }, t))),
@@ -873,11 +946,10 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     if (beforeJudging(c)) fail('還沒有開始評分');
     const R = await rankAll(c);
     const head = ['類別', '名次', '並列', '組別代碼', '組別名稱', '作品名稱', '評分版本'];
-    const M = seatCount(c);
-    for (let n = 1; n <= M; n++) head.push(`評審${n}總分`, `評審${n}姓名`);
+    for (const n of R.slots) head.push(`評審${n}總分`, `評審${n}姓名`);
+    if (R.aiCombined) head.push('AI平均（算一位）');
     head.push('總分合計', '平均', '同分處理');
-    const refAi = !!c.ai_judge && !aiCounted(c);
-    if (refAi) head.push('AI總分（參考，未計入平均）');
+    R.refAis.forEach(x => head.push((x.key === 'external' && aiSources(c).length === 1 ? 'AI' : x.name) + '總分（參考，未計入平均）'));
     const tieNote = row => {
       const t = R.ties.find(x => x.teamIds.includes(row.teamId));
       if (!t) return '';
@@ -887,12 +959,13 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const lines = [head];
     R.categories.forEach(cat => cat.rows.concat(cat.incomplete).forEach(row => {
       const line = [cat.categoryLabel, row.rank ?? '未完成', row.tied ? '是' : '', row.code, row.name, row.workTitle, row.versionNo ? 'v' + row.versionNo : ''];
-      for (let n = 1; n <= M; n++) {
+      for (const n of R.slots) {
         const j = row.judges.find(x => x.slot === n);
         line.push(j ? j.total : '', j ? j.judge : '');
       }
+      if (R.aiCombined) line.push(row.aiMean ?? '');
       line.push(row.sum ?? '', row.average === null ? '' : row.average.toFixed(2), tieNote(row));
-      if (refAi) line.push(row.aiTotal ?? '');
+      R.refAis.forEach(x => line.push(row[x.key === 'external' ? 'aiTotal' : x.key + 'Total'] ?? ''));
       lines.push(line);
     }));
     await log(acc, 'export_csv', '', { rows: lines.length - 1 });
@@ -911,13 +984,13 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     // 公開快照不標示哪一席是 AI（老師決定：和老師一樣只顯示編號）。teams 是兩組合在一起的清單，名次是各組自己的名次
     const used = r.categories.filter(x => !x.empty);
     const snapshot = {
-      judgeCount: seatCount(c), showItemScores: !!c.show_item_scores,
+      judgeCount: unitCount(c), showItemScores: !!c.show_item_scores,
       categories: used.map(x => ({ category: x.category, label: x.categoryLabel, items: x.items })),
       teams: used.flatMap(cat => cat.rows.map(row => ({
         category: cat.category,
         rank: row.rank, tied: row.tied, tieBroken: !!row.tieBroken, code: row.code, name: row.name, workTitle: row.workTitle,
         average: Math.round(row.average * 10000) / 10000,
-        judges: row.judges.map(j => ({ slot: j.slot, total: j.total, strengths: j.strengths, improvements: j.improvements, items: j.items })),
+        judges: row.shown,
       }))),
     };
     await db.publishResults(c.id, acc.id, snapshot);   // 資料庫函式：再檢查一次收齊，並一次完成公布與切換階段
@@ -941,7 +1014,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
   const AI_ACTIVE = ['uploading', 'processing', 'generating', 'finishing'];
   // 匯入檔案的紀錄超過這個時間還沒寫完就當作中斷（可以重新匯入）
   const AI_STALE_MS = 5 * 60 * 1000;
-  const LOCAL_JOB = 'local';   // gemini_job＝local：從外部 AI 匯入的評分檔（欄位名稱沿用舊的）
+  const LOCAL_JOB = 'local';   // gemini_job＝local：從Gemini 匯入的評分檔（欄位名稱沿用舊的）
 
   const mmss = sec => { sec = Math.max(0, Math.round(Number(sec) || 0)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
   /** "3:15"、"1:02:03"、"75"、"75s" → 秒；看不懂回傳 null */
@@ -955,7 +1028,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
   function runView(r) {
     if (!r) return null;
     return {
-      id: r.id, teamId: r.team_id, status: r.status, statusLabel: AI_STATUS[r.status] || r.status, model: r.model,
+      id: r.id, teamId: r.team_id, source: sourceOf(r), status: r.status, statusLabel: AI_STATUS[r.status] || r.status, model: r.model,
       startedAt: r.started_at, finishedAt: r.finished_at, error: r.error || '', problems: r.problems || [],
       result: r.result || null, manual: r.manual || null, usage: r.usage || null, local: r.gemini_job === 'local',
     };
@@ -1012,10 +1085,11 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     return { result, problems };
   }
 
-  /** 把 AI 評分寫進席位 N＋1；已經有送出的 AI 評分時先退回（舊內容留在更正歷程） */
+  /** 把 AI 評分寫進它的席位（Gemini＝N＋1，之後依序Claude、GPT Codex）；已經有送出的 AI 評分時先退回（舊內容留在更正歷程） */
   async function applyAiScore(c, run, items, strengths, improvements, actor, reason) {
-    const aiAcc = (await db.listAccounts(c.id)).find(a => a.role === 'ai');
-    const slot = aiSlotOf(c);
+    const prefix = (EXTRA_AIS.find(x => x.key === sourceOf(run)) || { prefix: 'ai-' }).prefix;
+    const aiAcc = (await db.listAccounts(c.id)).find(a => a.role === 'ai' && a.login_id.startsWith(prefix));
+    const slot = slotOfSource(c, sourceOf(run));
     const seat = (await db.listJudgeSlots(c.id)).find(s => s.slot_no === slot);
     if (!aiAcc || !seat || seat.account_id !== aiAcc.id) fail('找不到 AI 評審席位（開始評分時要開啟 AI 評審）');
     const cur = (await db.listScores(c.id)).find(s => s.team_id === run.team_id && s.slot_no === slot);
@@ -1038,21 +1112,28 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
         r.status = 'failed'; r.error = '匯入中斷（超過 5 分鐘沒有送回結果），請重新匯入';
       }
     }
+    // 一件作品在某個 AI 席位的分數與最近一次匯入
+    const seatOf = (teamId, source) => {
+      const n = slotOfSource(c, source);
+      const sc = n ? scores.find(s => s.team_id === teamId && s.slot_no === n) : null;
+      const mine = runs.filter(r => r.team_id === teamId && sourceOf(r) === source).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)));
+      return {
+        score: sc ? { id: sc.id, status: sc.status, label: SCORE_LABEL[sc.status], total: sc.status === 'submitted' ? sc.total : null } : { id: null, status: 'none', label: SCORE_LABEL.none, total: null },
+        run: runView(mine[0] || null), runCount: mine.length,
+      };
+    };
     const rows = locks.map(l => {
       const t = teams.find(x => x.id === l.team_id);
       const v = versions.find(x => x.id === l.version_id) || {};
-      const sc = slot ? scores.find(s => s.team_id === t.id && s.slot_no === slot) : null;
-      const mine = runs.filter(r => r.team_id === t.id).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)));
       return {
+        ...seatOf(t.id, 'external'), ...Object.fromEntries(EXTRA_AIS.map(x => [x.key, slotOfSource(c, x.key) ? seatOf(t.id, x.key) : null])),
         teamId: t.id, code: t.code, name: t.name, workTitle: t.work_title, duration: v.duration_sec === null ? null : Number(v.duration_sec),
         category: catOf(t), categoryLabel: CATEGORY_LABEL[catOf(t)],
-        score: sc ? { id: sc.id, status: sc.status, label: SCORE_LABEL[sc.status], total: sc.status === 'submitted' ? sc.total : null } : { id: null, status: 'none', label: SCORE_LABEL.none, total: null },
-        run: runView(mine[0] || null), runCount: mine.length,
       };
     }).sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) || a.code.localeCompare(b.code));
     return {
       enabled: !!c.ai_judge, phase: c.phase, phaseLabel: PHASE_LABEL[c.phase],
-      canImport: !!c.ai_judge && SCORING_PHASES.includes(c.phase), aiSlot: slot, minCommentChars: c.min_comment_chars, maxCommentChars: c.max_comment_chars || 300,
+      canImport: !!c.ai_judge && SCORING_PHASES.includes(c.phase), aiSlot: slot, claudeSlot: claudeSlotOf(c), codexSlot: codexSlotOf(c), aiList: aiList(c), minCommentChars: c.min_comment_chars, maxCommentChars: c.max_comment_chars || 300,
       items: (await rubricView(c, 'project')).items,   // 專題組（舊欄位，相容用）
       itemsByCategory: { project: (await rubricView(c, 'project')).items, creative: (await rubricView(c, 'creative')).items }, rows,
     };
@@ -1067,13 +1148,14 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
   }
 
   /** 開始一次 AI 評分前的共同檢查：作品在評分名單、已有 AI 評分時要 rerun、沒有進行中的評分 */
-  async function aiPreflight(c, teamId, rerun) {
+  async function aiPreflight(c, teamId, rerun, source) {
     needScoringPhase(c);
+    if (source !== 'external' && !slotOfSource(c, source)) fail('這個競賽沒有開啟' + spaced(aiName(source)) + ' 評審');
     const lock = (await db.listLocks(c.id)).find(l => l.team_id === teamId);
     if (!lock) fail('這件作品不在評分名單中');
-    const cur = (await db.listScores(c.id)).find(s => s.team_id === teamId && s.slot_no === aiSlotOf(c));
+    const cur = (await db.listScores(c.id)).find(s => s.team_id === teamId && s.slot_no === slotOfSource(c, source));
     if (cur && cur.status === 'submitted' && !rerun) fail('這件作品已經有 AI 評分；要重新評分請按「重新評分」');
-    const busyRun = (await db.listAiRuns(c.id)).find(r => r.team_id === teamId && AI_ACTIVE.includes(r.status)
+    const busyRun = (await db.listAiRuns(c.id)).find(r => r.team_id === teamId && sourceOf(r) === source && AI_ACTIVE.includes(r.status)
       && now() - Date.parse(r.updated_at) < AI_STALE_MS);
     if (busyRun) fail('這件作品的 AI 評分正在進行中');
     const t = await db.getTeam(teamId);
@@ -1083,17 +1165,18 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
   }
 
   /**
-   * 匯入外部 AI 評分檔第 1 步（匯入只需幾秒；超過 5 分鐘沒送回就當作中斷）：建立紀錄（狀態 generating）。外部 AI 在系統之外評分，
+   * 匯入 Gemini 評分檔第 1 步（匯入只需幾秒；超過 5 分鐘沒送回就當作中斷）：建立紀錄（狀態 generating）。Gemini 在系統之外評分，
    * 結果存成 JSON 檔，匯入時（後台或 tools/import_ai_json.mjs）再呼叫 adminAiLocalFinish 送回。
    */
-  async function adminAiLocalBegin(token, teamId, rerun, model) {
+  async function adminAiLocalBegin(token, teamId, rerun, model, source) {
     const acc = await auth(token, 'admin');
     const c = await aiComp(acc);
-    const { t, v } = await aiPreflight(c, teamId, rerun);
-    model = str(model, 60).trim() || '外部 AI';
+    source = sourceOf({ source });
+    const { t, v } = await aiPreflight(c, teamId, rerun, source);
+    model = str(model, 60).trim() || aiName(source);
     const at = iso(now());
     const run = await db.insertAiRun({
-      competition_id: c.id, team_id: t.id, version_id: v.id, rubric_id: rubricIdOf(c, catOf(t)), model, prompt_version: AI_PROMPT_VERSION,
+      competition_id: c.id, team_id: t.id, version_id: v.id, rubric_id: rubricIdOf(c, catOf(t)), model, prompt_version: AI_PROMPT_VERSION, source,
       status: 'generating', gemini_job: LOCAL_JOB, started_by: acc.id, started_at: at, updated_at: at, problems: [],
     });
     await log(acc, 'ai_start', `${t.code}_v${v.version_no}`, { run: run.id, model, rerun: !!rerun, local: true });
@@ -1108,7 +1191,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const acc = await auth(token, 'admin');
     const c = await aiComp(acc);
     const r = await db.getAiRun(runId);
-    if (!r || r.competition_id !== c.id || r.gemini_job !== LOCAL_JOB) fail('找不到這次本機 AI 評分');
+    if (!r || r.competition_id !== c.id || r.gemini_job !== LOCAL_JOB) fail('找不到這次 AI 評分');
     if (r.status !== 'generating') fail(`這次 AI 評分已經結束（${AI_STATUS[r.status] || r.status}），請重新匯入`);
     if (now() - Date.parse(r.updated_at) > AI_STALE_MS) {
       await db.updateAiRun(r.id, { status: 'failed', error: '匯入逾時（超過 5 分鐘才送回），請重新匯入', updated_at: iso(now()), finished_at: iso(now()) }, 'generating');
@@ -1165,7 +1248,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const r = await db.getAiRun(runId);
     if (!r || r.competition_id !== c.id) fail('找不到這次 AI 評分');
     if (r.status !== 'draft') fail('只有「暫存」的 AI 評分可以採用');
-    const latest = (await db.listAiRuns(c.id)).filter(x => x.team_id === r.team_id).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
+    const latest = (await db.listAiRuns(c.id)).filter(x => x.team_id === r.team_id && sourceOf(x) === sourceOf(r)).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
     if (latest && latest.id !== r.id) fail('這件作品已經有更新的 AI 評分紀錄，請重新整理');
     if (!(await db.updateAiRun(r.id, { status: 'finishing', updated_at: iso(now()) }, 'draft'))) fail('這次 AI 評分正在寫入，請重新整理');
     const res = r.result || { items: {} };
@@ -1189,7 +1272,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const r = await db.getAiRun(runId);
     if (!r || r.competition_id !== c.id) fail('找不到這次 AI 評分');
     if (r.status !== 'draft') fail('只有「暫存」的 AI 評分可以修改');
-    const latest = (await db.listAiRuns(c.id)).filter(x => x.team_id === r.team_id).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
+    const latest = (await db.listAiRuns(c.id)).filter(x => x.team_id === r.team_id && sourceOf(x) === sourceOf(r)).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
     if (latest && latest.id !== r.id) fail('這件作品已經有更新的 AI 評分紀錄，請重新整理');
     input = input || {};
     const rb = await rubricView(c, catOf(await db.getTeam(r.team_id)));
@@ -1231,7 +1314,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     const r = await db.getAiRun(runId);
     if (!r || r.competition_id !== c.id) fail('找不到這次 AI 評分');
     if (r.status !== 'needs_review') fail('只有「需要處理」的 AI 評分可以補分');
-    const latest = (await db.listAiRuns(c.id)).filter(x => x.team_id === r.team_id).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
+    const latest = (await db.listAiRuns(c.id)).filter(x => x.team_id === r.team_id && sourceOf(x) === sourceOf(r)).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0];
     if (latest && latest.id !== r.id) fail('這件作品已經有更新的 AI 評分紀錄，請重新整理');
     input = input || {};
     const reason = String(input.reason || '').trim();
@@ -1327,7 +1410,7 @@ export function createApi({ db, secret, now = () => Date.now(), siteBaseUrl = ''
     login, me, changePassword,
     adminListAccounts, adminUpsertAccount, adminResetPassword, adminLogs,
     adminSyncVideos,
-    adminGetBoard, adminUpdateCompetition, adminSetAiCounted, adminGetRubric, adminSaveRubric, adminAssignSlot,
+    adminGetBoard, adminUpdateCompetition, adminSetAiCounted, adminSetAiCombined, adminGetRubric, adminSaveRubric, adminAssignSlot,
     adminUpsertTeam, adminDeleteTeam, adminSetReceivedAt, adminSetCurrentVersion,
     adminJudgingPreview, adminSetPhase,
     judgeListWorks, judgeGetWork, judgeSaveDraft, judgeSubmit,

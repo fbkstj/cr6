@@ -65,7 +65,7 @@ python tools/process_videos.py
 
 ## 匯入 AI 評分 JSON：tools/import_ai_json.mjs
 
-本系統**不呼叫任何 AI**：AI 評分一律在系統外用外部 AI（ChatGPT、Gemini 網頁版等）評完，結果存成檔案。平常用後台「AI 評分」分頁的「匯入 AI 評分檔」；要用命令列批次匯入時，用這支把檔案送進評分系統。伺服器用和後台一樣的規則驗證（分數整數且不超過滿分、時間點在影片長度內、評語字數），通過就送出到 AI 評審席位，並記錄來源是「外部 AI（匯入檔案）」。
+本系統**不呼叫任何 AI**：AI 評分一律在系統外用Gemini（ChatGPT、Gemini 網頁版等）評完，結果存成檔案。平常用後台「AI 評分」分頁的「匯入 AI 評分檔」；要用命令列批次匯入時，用這支把檔案送進評分系統。伺服器用和後台一樣的規則驗證（分數整數且不超過滿分、時間點在影片長度內、評語字數），通過就送出到 AI 評審席位，並記錄來源是「Gemini（匯入檔案）」。
 
 檔案放在 `AI評分結果/team01.json`…（這個資料夾在 `.gitignore`，不會推上公開 repo）。作品分專題組與創意組，各有自己的評分表（項目與配分不同），檔案的 `items` 要依該作品所屬組別的評分表。格式：
 
@@ -82,7 +82,7 @@ python tools/process_videos.py
 {"team01":{"items":[…],"strengths":"…","improvements":"…"}, "team04":{…}, …}      ← 以組別代碼當欄位
 {"teams":{"team01":{…}, "team04":{…}}}   或   {"teams":[{"team":"team01",…}]}
 [{"team":"team01","items":[…],…}, {"team":"team04",…}]                       ← 陣列
-{"generated_at":"…","專題組":[{"team":"team01","category":"專題組","title":"…","video":"…","total":75,"result":{"items":[…],"strengths":"…","improvements":"…"}}, …],"創意組":[…]}   ← 後台「複製 AI 評分提示詞」請外部 AI 輸出的格式
+{"generated_at":"…","專題組":[{"team":"team01","category":"專題組","title":"…","video":"…","total":75,"result":{"items":[…],"strengths":"…","improvements":"…"}}, …],"創意組":[…]}   ← 後台「複製 AI 評分提示詞」請Gemini 輸出的格式
 ```
 
 組別代碼是 team01、team02… ；專題組、創意組的作品可以混在同一個檔案裡，系統依各作品的組別用對應的評分表驗證。範例：`AI評分結果/合併輸出/AI評分合併.json`（8 組）。
@@ -99,6 +99,8 @@ node tools/import_ai_json.mjs --all
 |---|---|
 | `node tools/import_ai_json.mjs team01` | 只匯入 team01（可以列好幾組） |
 | `node tools/import_ai_json.mjs --file AI評分結果/合併輸出/AI評分合併.json` | 匯入一個合併檔（也可以是單組檔，`--file` 可以寫多次） |
+| `node tools/import_ai_json.mjs --codex --all` | 匯入到 GPT Codex 評審（要先開啟；預設資料夾 `AI評分結果/codex試評`） |
+| `node tools/import_ai_json.mjs --claude --all` | 匯入到Claude 評審（要先在競賽設定開啟 Claude 評審；預設資料夾改為 `AI評分結果/claude試評`） |
 | `node tools/import_ai_json.mjs --all --rerun` | 已經有 AI 評分也取代（舊的留在更正歷程） |
 | `node tools/import_ai_json.mjs --all --draft` | 只「暫存」：先存起來看，不計入平均；到後台「AI 評分」分頁按「採用」才算數 |
 | `--dir 資料夾`、`--label 名稱` | 換檔案資料夾；改記在紀錄裡的來源名稱 |

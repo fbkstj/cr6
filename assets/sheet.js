@@ -3,7 +3,7 @@
 // 版面：標題「{競賽名稱}評分表(專題組)」；欄位 編號｜題目｜各評分項目(配分%)｜總分｜評語。
 // 每一組別有一張「平均」成績表（含名次、各評審總分），以及每位評審各一張（和原 Word 檔一樣有評語欄）。
 import { esc } from './app.js';
-import { downloadDocx } from './word.js?v=20261123t';
+import { downloadDocx } from './word.js?v=20261213d';
 
 const PREFIX = { project: '專', creative: '創' };
 const PDF_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
@@ -16,11 +16,11 @@ function judgeLabel(j) { return j.label || '評審' + j.slot; }
 /** 後台排名資料（adminRanking）→ 共用格式 */
 export function fromRanking(name, r) {
   return {
-    name, judgeCount: r.judgeCount,
+    name, judgeCount: r.units,   // 和公開結果一致（AI 合併時算一位）
     categories: r.categories.filter(c => !c.empty && c.rows.length).map(c => ({
       category: c.category, label: c.categoryLabel, items: c.items,
       teams: c.rows.map(x => ({ code: x.code, name: x.name, workTitle: x.workTitle, rank: x.rank, tied: x.tied, average: x.average,
-        judges: x.judges.map(j => ({ slot: j.slot, total: j.total, items: j.items, strengths: j.strengths, improvements: j.improvements })) })),
+        judges: x.shown })),
     })),
   };
 }

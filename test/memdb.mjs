@@ -15,7 +15,10 @@ export function createMemDb() {
     team_current: [], reviews: [], judging_locks: [], scores: [], score_history: [], tie_decisions: [], login_fails: [], admin_logs: [], publications: [],
     ai_runs: [],
   };
-  const seats = c => c.judge_count + (c.ai_judge && c.ai_counted !== false ? 1 : 0);   // 同 SQL seat_count
+  const counted = c => [...Array.from({ length: c.judge_count }, (_, i) => i + 1),   // 同 SQL counted_slots
+    ...(c.ai_judge ? [c.ai_counted, c.ai_claude && c.claude_counted !== false, c.ai_codex && c.codex_counted !== false]
+      .filter((v, i) => i === 0 || (i === 1 ? c.ai_claude : c.ai_codex)).map((v, i) => [v !== false, c.judge_count + 1 + i]).filter(x => x[0]).map(x => x[1]) : [])];
+  const seats = c => counted(c).length;
   const clone = v => (v === undefined ? undefined : structuredClone(v));
   const strip = a => { if (!a) return null; const { password_hash, ...rest } = a; return Object.assign(clone(rest), { has_password: !!password_hash }); };
   const nowIso = () => new Date().toISOString();
@@ -37,7 +40,9 @@ export function createMemDb() {
       const next = Object.assign({}, c, clone(patch));
       // 同 SQL：評審人數 0／1／3／5；0 人（只有 AI）時要開啟 AI 評審且 AI 計入平均
       if (![0, 1, 3, 5].includes(next.judge_count)) raise('competitions_judge_count_check');
-      if (next.judge_count === 0 && !(next.ai_judge && next.ai_counted !== false)) raise('competitions_ai_only_check');
+      if (next.judge_count === 0 && !seats(next)) raise('competitions_ai_only_check');
+      if (next.ai_claude && !next.ai_judge) raise('competitions_ai_claude_check');
+      if (next.ai_codex && !next.ai_judge) raise('competitions_ai_codex_check');
       Object.assign(c, clone(patch));
     },
 
@@ -151,13 +156,24 @@ export function createMemDb() {
       const excluded = t.teams.filter(x => ids.has(x.id) && !lockedIds.has(x.id)).map(x => x.code).sort();
       t.judge_slots = t.judge_slots.filter(s => !(s.competition_id === cid && s.slot_no > c.judge_count));
       if (c.ai_judge) {   // AI 評審：建立系統帳號（沒有密碼）並坐席位 N＋1
-        let ai = t.accounts.find(a => a.competition_id === cid && a.role === 'ai');
+        let ai = t.accounts.find(a => a.competition_id === cid && a.role === 'ai' && a.login_id.startsWith('ai-'));
         if (!ai) {
-          ai = { id: crypto.randomUUID(), competition_id: cid, login_id: 'ai-' + cid.replace(/-/g, '').slice(0, 8), display_name: 'AI 評審', role: 'ai', active: true, password_hash: null, created_at: nowIso() };
+          ai = { id: crypto.randomUUID(), competition_id: cid, login_id: 'ai-' + cid.replace(/-/g, '').slice(0, 8), display_name: 'Gemini 評審', role: 'ai', active: true, password_hash: null, created_at: nowIso() };
           t.accounts.push(ai);
         }
         ai.active = true;
         t.judge_slots.push({ competition_id: cid, slot_no: c.judge_count + 1, account_id: ai.id, assigned_at: nowIso(), replaced_reason: null });
+      }
+      let slot = c.judge_count + (c.ai_judge ? 1 : 0);   // 其他 AI 依序往後坐（同 SQL）
+      for (const [on, prefix, label] of [[c.ai_claude, 'ai2-', 'Claude 評審'], [c.ai_codex, 'ai3-', 'GPT Codex 評審']]) {
+        if (!c.ai_judge || !on) continue;
+        let ai = t.accounts.find(a => a.competition_id === cid && a.role === 'ai' && a.login_id.startsWith(prefix));
+        if (!ai) {
+          ai = { id: crypto.randomUUID(), competition_id: cid, login_id: prefix + cid.replace(/-/g, '').slice(0, 8), display_name: label, role: 'ai', active: true, password_hash: null, created_at: nowIso() };
+          t.accounts.push(ai);
+        }
+        ai.active = true;
+        t.judge_slots.push({ competition_id: cid, slot_no: ++slot, account_id: ai.id, assigned_at: nowIso(), replaced_reason: null });
       }
       t.rubrics.filter(r => r.id === c.rubric_id || r.id === c.rubric_id_creative).forEach(r => { r.locked = true; });
       c.phase = 'judging';
@@ -258,7 +274,7 @@ export function createMemDb() {
       if (!snapshot || !Array.isArray(snapshot.teams)) raise('結果快照格式錯誤');
       const ids = teamIdsOf(cid);
       const missing = t.judging_locks.filter(l => ids.has(l.team_id)
-        && t.scores.filter(s => s.team_id === l.team_id && s.status === 'submitted' && s.slot_no <= seats(c)).length < seats(c)).length;
+        && t.scores.filter(s => s.team_id === l.team_id && s.status === 'submitted' && counted(c).includes(s.slot_no)).length < seats(c)).length;
       if (missing) raise(`還有 ${missing} 件作品的評分沒有收齊`);
       if (t.publications.some(p => p.competition_id === cid && !p.revoked_at)) raise('已經公布過了，請先撤回');
       const p = { id: crypto.randomUUID(), competition_id: cid, published_at: nowIso(), published_by: actor, snapshot: clone(snapshot), revoked_at: null };
@@ -284,7 +300,7 @@ export function createMemDb() {
     getAiRun: async id => clone(t.ai_runs.find(r => r.id === id) || null),
     insertAiRun: async row => {
       const r = Object.assign({ id: crypto.randomUUID(), problems: [], gemini_file: null, gemini_uri: null, raw_output: null, result: null,
-        manual: null, usage: null, error: null, finished_at: null }, clone(row));
+        manual: null, usage: null, error: null, finished_at: null, source: 'external' }, clone(row));
       t.ai_runs.push(r);
       return clone(r);
     },
@@ -298,9 +314,9 @@ export function createMemDb() {
   };
 
   /** 測試資料：等同 SQL 的 create_competition＋5 位評審＋3 個組別（全部是合成資料） */
-  db.seedDemo = async ({ judgeCount = 5, teams = 3, aiJudge = false, creative = [] } = {}) => {   // creative：屬於創意組的組別代碼，例如 ['team03']
+  db.seedDemo = async ({ judgeCount = 5, teams = 3, aiJudge = false, aiClaude = false, aiCodex = false, creative = [] } = {}) => {   // creative：屬於創意組的組別代碼，例如 ['team03']
     const cid = crypto.randomUUID(), rid = crypto.randomUUID(), rid2 = crypto.randomUUID();
-    t.competitions.push({ id: cid, name: '測試競賽（合成資料）', active: true, phase: 'setup', judge_count: judgeCount, ai_judge: aiJudge, ai_counted: true, rubric_id: rid, rubric_id_creative: rid2,
+    t.competitions.push({ id: cid, name: '測試競賽（合成資料）', active: true, phase: 'setup', judge_count: judgeCount, ai_judge: aiJudge, ai_claude: aiClaude, ai_codex: aiCodex, ai_counted: true, claude_counted: true, codex_counted: true, ai_combined: false, rubric_id: rid, rubric_id_creative: rid2,
       show_status_page: true, show_item_scores: false, min_comment_chars: 10, max_comment_chars: 300 });
     t.rubrics.push({ id: rid, competition_id: cid, name: '預設評分表', category: 'project', version: 1, locked: false });
     t.rubrics.push({ id: rid2, competition_id: cid, name: '創意組評分表', category: 'creative', version: 1, locked: false });

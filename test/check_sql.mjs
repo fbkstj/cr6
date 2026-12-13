@@ -64,7 +64,7 @@ const j = [];
 for (let i = 1; i <= 5; i++) j.push((await db.query(`insert into accounts(competition_id, login_id, display_name, role) values($1,$2,$3,'judge') returning id`, [cid, 'judge0' + i, '評審' + i])).rows[0].id);
 await expectOk('指派評審席位 1', `insert into judge_slots(competition_id, slot_no, account_id) values($1,1,$2)`, [cid, j[0]]);
 await expectFail('同一評審不能坐兩個席位', `insert into judge_slots(competition_id, slot_no, account_id) values($1,2,$2)`, [cid, j[0]]);
-await expectFail('席位編號 1～6（5 位老師＋AI）', `insert into judge_slots(competition_id, slot_no, account_id) values($1,7,$2)`, [cid, j[1]]);
+await expectFail('席位編號 1～8（5 位老師＋3 個 AI）', `insert into judge_slots(competition_id, slot_no, account_id) values($1,9,$2)`, [cid, j[1]]);
 
 const tid = (await db.query(`insert into teams(competition_id, code, name) values($1,'team01','第一組') returning id`, [cid])).rows[0].id;
 await expectFail('組別代碼格式 teamNN', `insert into teams(competition_id, code) values($1,'t1')`, [cid]);
@@ -332,6 +332,55 @@ const slotsAi = (await db.query(`select s.slot_no, a.role from judge_slots s joi
 slotsAi.length === 1 && slotsAi[0].slot_no === 1 && slotsAi[0].role === 'ai' ? ok('只有 AI：AI 坐評審1') : bad('AI 席位', JSON.stringify(slotsAi));
 const seatAi = (await db.query(`select seat_count(c) n from competitions c where id=$1`, [cidAi])).rows[0].n;
 seatAi === 1 ? ok('只有 AI：每件作品收齊 1 份') : bad('seat_count', String(seatAi));
+
+/* ───── Gemini＋Claude 兩個 AI 評審（2026-12-09） ───── */
+await db.query(`update competitions set active=false`);
+const cidTwo = (await db.query(`select create_competition('兩個AI','admin-two','主辦','password123',5) id`)).rows[0].id;
+const adminTwo = (await db.query(`select id from accounts where login_id='admin-two'`)).rows[0].id;
+await expectFail('沒開 AI 評審不能開 Claude', `update competitions set ai_judge=false, ai_claude=true where id=$1`, [cidTwo], /ai_claude/);
+await expectOk('只有 AI＋Claude 可以設定', `update competitions set judge_count=0, ai_judge=true, ai_claude=true where id=$1`, [cidTwo]);
+const tTwo = (await db.query(`insert into teams(competition_id, code, name) values($1,'team01','甲') returning id`, [cidTwo])).rows[0].id;
+const vTwo = (await db.query(`insert into video_versions(competition_id, team_id, version_no, source_filename, source_sha256, source_size, check_ok, playback_path) values($1,$2,1,'a.mp4',$3,1,true,'videos/team01_v1.mp4') returning id`, [cidTwo, tTwo, 'f'.repeat(64)])).rows[0].id;
+await db.query(`insert into team_current(team_id, version_id) values($1,$2)`, [tTwo, vTwo]);
+await db.query(`update competitions set phase='collecting' where id=$1`, [cidTwo]);
+await expectOk('兩個 AI：可以開始評分', `select lock_for_judging($1,$2)`, [cidTwo, adminTwo]);
+const slotsTwo = (await db.query(`select s.slot_no, a.display_name n from judge_slots s join accounts a on a.id=s.account_id where s.competition_id=$1 order by s.slot_no`, [cidTwo])).rows;
+slotsTwo.length === 2 && slotsTwo[0].n === 'Gemini 評審' && slotsTwo[1].n === 'Claude 評審' && slotsTwo[1].slot_no === 2 ? ok('Gemini 坐評審1、Claude 坐評審2') : bad('兩個 AI 席位', JSON.stringify(slotsTwo));
+const seatTwo = (await db.query(`select seat_count(c) n from competitions c where id=$1`, [cidTwo])).rows[0].n;
+seatTwo === 2 ? ok('兩個 AI：每件作品收齊 2 份') : bad('seat_count', String(seatTwo));
+await expectOk('老師 5 人＋2 個 AI 的第 7 席可以使用', `insert into judge_slots(competition_id, slot_no, account_id) values($1,7,$2)`, [cidTwo, adminTwo]);
+await expectFail('AI 紀錄的來源只能是 external 或 claude', `insert into ai_runs(competition_id, team_id, version_id, model, prompt_version, status, source) values($1,$2,$3,'m','v1','done','other')`, [cidTwo, tTwo, vTwo], /source/);
+
+/* ───── 三個 AI 評審：Gemini、Claude、GPT Codex（2026-12-13） ───── */
+await db.query(`update competitions set active=false`);
+const cidThree = (await db.query(`select create_competition('三個AI','admin-three','主辦','password123',1) id`)).rows[0].id;
+const adminThree = (await db.query(`select id from accounts where login_id='admin-three'`)).rows[0].id;
+await expectFail('沒開 AI 評審不能開 Codex', `update competitions set ai_judge=false, ai_codex=true where id=$1`, [cidThree], /ai_codex/);
+await expectOk('只有 AI＋Claude＋Codex 可以設定', `update competitions set judge_count=0, ai_judge=true, ai_claude=true, ai_codex=true where id=$1`, [cidThree]);
+const tThree = (await db.query(`insert into teams(competition_id, code, name) values($1,'team01','甲') returning id`, [cidThree])).rows[0].id;
+const vThree = (await db.query(`insert into video_versions(competition_id, team_id, version_no, source_filename, source_sha256, source_size, check_ok, playback_path) values($1,$2,1,'a.mp4',$3,1,true,'videos/team01_v1.mp4') returning id`, [cidThree, tThree, 'd'.repeat(64)])).rows[0].id;
+await db.query(`insert into team_current(team_id, version_id) values($1,$2)`, [tThree, vThree]);
+await db.query(`update competitions set phase='collecting' where id=$1`, [cidThree]);
+await expectOk('三個 AI：可以開始評分', `select lock_for_judging($1,$2)`, [cidThree, adminThree]);
+const slotsThree = (await db.query(`select s.slot_no, a.display_name n from judge_slots s join accounts a on a.id=s.account_id where s.competition_id=$1 order by s.slot_no`, [cidThree])).rows;
+slotsThree.map(s => s.slot_no + s.n).join('|') === '1Gemini 評審|2Claude 評審|3GPT Codex 評審' ? ok('三個 AI 依序坐評審1～3') : bad('三個 AI 席位', JSON.stringify(slotsThree));
+const seatThree = (await db.query(`select seat_count(c) n from competitions c where id=$1`, [cidThree])).rows[0].n;
+seatThree === 3 ? ok('三個 AI：每件作品收齊 3 份') : bad('seat_count', String(seatThree));
+await expectOk('AI 紀錄來源可以是 codex', `insert into ai_runs(competition_id, team_id, version_id, model, prompt_version, status, source) values($1,$2,$3,'m','v1','done','codex')`, [cidThree, tThree, vThree]);
+
+/* ───── 各 AI 自己決定要不要計入平均（2026-12-13） ───── */
+const countedThree = async () => (await db.query(`select counted_slots(c) s, seat_count(c) n from competitions c where id=$1`, [cidThree])).rows[0];
+await db.query(`update competitions set claude_counted=false where id=$1`, [cidThree]);
+let cs = await countedThree();
+cs.s.join(',') === '1,3' && cs.n === 2 ? ok('不計入 Claude：只算評審1、3') : bad('counted_slots', JSON.stringify(cs));
+await expectFail('只有 AI 評分時三個都不計入被拒', `update competitions set ai_counted=false, codex_counted=false where id=$1`, [cidThree], /ai_only/);
+await db.query(`update competitions set phase='settling' where id=$1`, [cidThree]);
+const aiAt = async n => (await db.query(`insert into scores(competition_id, team_id, version_id, slot_no, account_id, total, status, submitted_at)
+  select $1, $2, $3, s.slot_no, s.account_id, 80, 'submitted', now() from judge_slots s where s.competition_id=$1 and s.slot_no=$4`, [cidThree, tThree, vThree, n]));
+await aiAt(1);
+await expectFail('缺勾選計入的 Codex 不能公布', `select publish_results($1,$2,'{"teams":[]}'::jsonb)`, [cidThree, adminThree], /沒有收齊/);
+await aiAt(3);
+await expectOk('Claude 不計入且沒交也可以公布', `select publish_results($1,$2,'{"teams":[]}'::jsonb)`, [cidThree, adminThree]);
 
 console.log(`\n通過 ${pass}，失敗 ${failN}`);
 process.exit(failN ? 1 : 0);
