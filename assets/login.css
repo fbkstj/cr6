@@ -2,10 +2,13 @@ body {background:radial-gradient(ellipse at top,#e1f1ea,transparent 65%),#faf8f2
 .center {grid-template-columns:minmax(0,1fr);padding:24px 12px}
 .login {width:100%;text-align:center}
 .login .card {width:min(100%,392px);margin:auto;padding:20px 26px;border-radius:18px;border-color:#d6e5df;box-shadow:0 12px 38px #13463c10}
-.brand svg {width:clamp(76px,14vh,120px);display:block;margin:0 auto 8px}
-.spark {transform-origin:72px 51px;animation:glow 3.6s ease-in-out infinite}
-@keyframes glow {50% {transform:scale(.77) rotate(90deg);filter:drop-shadow(0 0 5px #eda62b)}}
-@media(prefers-reduced-motion:reduce){.spark{animation:none}}
+.brand svg {width:clamp(88px,15vh,118px);display:block;margin:0 auto 12px;filter:drop-shadow(0 4px 5px #52286320)}
+@media(prefers-reduced-motion:no-preference){
+  .plum {transform-origin:90px 91px;animation:blossom 5s ease-in-out infinite}
+  .gleam {animation:sheen 5s ease-in-out infinite}
+}
+@keyframes blossom {0%,40%,100%{transform:scale(1)} 20%{transform:scale(1.08)}}
+@keyframes sheen {0%,6%{transform:translateX(0)} 36%,100%{transform:translateX(300px)}}
 .brand h2 {display:flex;width:min(100%,930px);margin:0 auto 22px;align-items:center;justify-content:center}
 .brand img {width:48.6%}
 .brand img:last-child {width:50.9%}

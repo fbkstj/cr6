@@ -12,20 +12,33 @@
 <div class="center">
   <div class="login">
     <header class="brand">
-      <svg viewBox="0 0 144 120" aria-hidden="true">
+      <svg viewBox="0 0 180 154" role="img" aria-label="梅高校徽">
         <defs>
-          <path id="petal" d="M72 55C60 46 48 29 57 16Q65 6 72 13Q79 6 87 16C96 29 84 46 72 55Z"/>
+          <path id="shield" d="M16 7H164Q179 7 171 21L99 140Q90 155 81 140L9 21Q1 7 16 7Z"/>
+          <clipPath id="badge"><use href="#shield"/></clipPath>
+          <linearGradient id="violet" x2="0" y2="1">
+            <stop stop-color="#a86ac0"/><stop offset="1" stop-color="#784694"/>
+          </linearGradient>
+          <linearGradient id="glint">
+            <stop stop-color="white" stop-opacity="0"/><stop offset=".5" stop-color="white" stop-opacity=".29"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+          </linearGradient>
+          <path id="bloom" d="M90 89C87 84 77 78 79 71C81 62 99 62 101 71C103 78 93 84 90 89Z"/>
         </defs>
-        <g fill="#137264">
-          <use href="#petal"/><use href="#petal" transform="rotate(72 72 55)"/>
-          <use href="#petal" transform="rotate(144 72 55)"/><use href="#petal" transform="rotate(216 72 55)"/>
-          <use href="#petal" transform="rotate(288 72 55)"/>
+        <g clip-path="url(#badge)">
+          <use href="#shield" fill="url(#violet)"/>
+          <path d="M90 6L69 147H111Z" fill="white"/>
+          <g fill="none" stroke="white" stroke-width="3.6" stroke-linejoin="round">
+            <path d="M39 30H51M45 20V53M45 31L38 45M45 34L51 41M58 20L52 31M56 24H73M50 39H74M51 49H73M54 49L57 30H70L68 49Q68 53 62 52M61 32L64 36M60 42L63 46"/>
+            <path d="M123 19L125 24M108 25H141M114 30H135V36H114ZM110 53V41H139V50Q139 53 133 52M118 45H131V50H118Z"/>
+          </g>
+          <g class="plum" fill="#ed1826">
+            <use href="#bloom"/><use href="#bloom" transform="rotate(72 90 91)"/>
+            <use href="#bloom" transform="rotate(144 90 91)"/><use href="#bloom" transform="rotate(216 90 91)"/>
+            <use href="#bloom" transform="rotate(288 90 91)"/>
+          </g>
+          <g transform="skewX(-20)"><rect class="gleam" x="-65" width="52" height="154" fill="url(#glint)"/></g>
         </g>
-        <path fill="#fff9e9" d="M64 71C64 64 55 63 55 51a17 17 0 1 1 34 0C89 63 80 64 80 71Z"/>
-        <path stroke="#fff9e9" stroke-width="3" stroke-linecap="round" d="M65 76h14m-11 5h8"/>
-        <path class="spark" fill="#e8a338" d="M72 36Q74 49 86 51Q74 54 72 67Q70 54 58 51Q70 49 72 36"/>
-        <path fill="#123f42" d="M72 111Q51 95 7 97L14 86Q48 86 72 105Q96 86 130 86L137 97Q93 95 72 111"/>
-        <path fill="#c9943e" d="M72 116Q50 104 13 105Q48 100 72 113Q96 100 131 105Q94 104 72 116"/>
+        <use href="#shield" fill="none" stroke="#36293c" stroke-width="4"/>
       </svg>
       <h2><span>115學年楊梅高中全國專題創意競賽校內初賽</span><img src="assets/meigao/school.png" alt=""><img src="assets/meigao/contest.png" alt=""></h2>
     </header>
